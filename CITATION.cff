@@ -1,0 +1,53 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it and the thesis it belongs to."
+title: "Poli Baja CAN Telemetry Module"
+type: software
+authors:
+  - family-names: Gutirrez
+    given-names: Calebe Mignella
+    alias: CalebeMG
+  - family-names: Tibana
+    given-names: Rodrigo Massao
+    alias: massaotibana
+license: MIT
+repository-code: "https://github.com/competition-embedded-framework/baja-can-telemetry"
+date-released: 2026-12-05
+abstract: >-
+  Open-source CAN bus telemetry and data acquisition for Baja SAE and Formula SAE / Formula Student
+  cars: a Raspberry Pi in the car reads the CAN bus listen-only, decodes it with a DBC and publishes
+  over 4G (MQTT over Tailscale) to a pit PC running Mosquitto, Telegraf, InfluxDB and Grafana, with
+  lap timing, GPS track map, video and alerts. Reference application of the Embedded Design Framework
+  for Competition Vehicles (https://github.com/competition-embedded-framework/embedded-design-framework).
+  Telemetria CAN de código aberto para Baja SAE Brasil e Fórmula SAE.
+keywords:
+  - Baja SAE
+  - Formula SAE
+  - Formula Student
+  - telemetry
+  - telemetria
+  - CAN bus
+  - data acquisition
+  - aquisição de dados
+  - Raspberry Pi
+  - Grafana
+  - InfluxDB
+  - MQTT
+  - motorsport
+  - embedded systems
+preferred-citation:
+  type: thesis
+  title: "Desenvolvimento e aplicação de um framework de projeto para sistemas eletrônicos embarcados em veículos de competição"
+  authors:
+    - family-names: Gutirrez
+      given-names: Calebe Mignella
+    - family-names: Tibana
+      given-names: Rodrigo Massao
+  thesis-type: "Undergraduate thesis (Trabalho de Formatura), Electrical Engineering"
+  institution:
+    name: "Escola Politécnica da Universidade de São Paulo"
+    city: "São Paulo"
+    country: BR
+  year: 2026
+  languages:
+    - pt
+  url: "https://github.com/competition-embedded-framework/embedded-design-framework"

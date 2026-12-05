@@ -1,5 +1,13 @@
 # Poli Baja — CAN Telemetry Module
 
+**English** · [Português](README.pt-BR.md)
+
+> Open-source **CAN bus telemetry and data acquisition** for **Baja SAE** and **Formula SAE / Formula
+> Student** cars: Raspberry Pi in the car, 4G uplink, MQTT → InfluxDB → Grafana live dashboard in the
+> pit, with lap timing, GPS track map, video and alerts. Reference application of the
+> [**Embedded Design Framework for Competition Vehicles**](https://github.com/competition-embedded-framework/embedded-design-framework)
+> (undergraduate thesis, Escola Politécnica – USP, 2026).
+
 CAN bus telemetry for the Poli Baja car. A Raspberry Pi in the vehicle (a **Zero 2 W**, or a 3B+)
 reads the bus listen-only, decodes it against a DBC, decimates, and publishes over 4G to a team PC — where
 Mosquitto, Telegraf, InfluxDB and Grafana turn it into dashboards the pit can watch.
@@ -44,7 +52,7 @@ starts publishing in the pit lane — and how a car that "was turned on" records
 **In the car, there is nothing to type.** Switch it on: `can0` comes up listen-only, the 4G HAT gets
 its PWRKEY pulse, the agent starts and spools whatever it cannot send yet. Part 11.6.
 
-Everything under [`_old/`](_old/README.md) is reference, never instructions.
+The manual mentions an `_old/` folder of superseded guides; it is not part of this public copy.
 
 ---
 
@@ -161,9 +169,26 @@ including video. [Part 20](docs/MANUAL.md) has the numbers and, as importantly, 
 cover: **nothing has been validated on the real car**. The bench Pi now has a DS3231 RTC on software
 I²C (since 2026-12-02), so the first minute of a boot is no longer stamped with the off-time (Part 7.7.3).
 
-**Still open:** `car/baja.dbc` v0.2 is the car's real sensor set, but the `rates:` table in
+**Still open:** `car/baja.dbc` (v0.3) is the car's real sensor set, but the `rates:` table in
 `agent.yaml` is a starting point — every number in it is a bandwidth decision to revisit on a real
 track. Full list in Part 19 of the manual.
+
+## Related repository
+
+This system was developed by applying a design framework for embedded electronics in competition
+vehicles — seven phases, requirement traceability, decision records and artifact templates. The
+framework and the thesis are in
+**[competition-embedded-framework/embedded-design-framework](https://github.com/competition-embedded-framework/embedded-design-framework)**.
+If you want to build a similar system for your team, start there for the process and here for the
+implementation.
+
+## How to cite
+
+Use the **"Cite this repository"** button on GitHub (from [`CITATION.cff`](CITATION.cff)), or:
+
+> GUTIRREZ, Calebe Mignella; TIBANA, Rodrigo Massao. *Desenvolvimento e aplicação de um framework de
+> projeto para sistemas eletrônicos embarcados em veículos de competição*. Trabalho de Formatura
+> (Engenharia Elétrica) — Escola Politécnica, Universidade de São Paulo, São Paulo, 2026.
 
 ## Authors
 
