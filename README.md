@@ -170,7 +170,7 @@ track. Full list in Part 19 of the manual.
 Built by the Poli Baja telemetry team:
 
 - **Calebe Mignella** — [CalebeMG](https://github.com/CalebeMG)
-- **Massao** — [massaotibana](https://github.com/massaotibana)
+- **Rodrigo Massao** — [massaotibana](https://github.com/massaotibana)
 
 This public repository starts from a clean snapshot of the team's private repository (branch
 `dbc-v03`, commit `8b399fa`, 2026-12-05); the full development history stays there.
