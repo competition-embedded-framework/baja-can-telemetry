@@ -1,0 +1,41 @@
+# /mosquitto/config/acl
+#
+# A car may ONLY publish under its own prefix, and may only read its own
+# command topic. If car1's credentials leak, the blast radius is car1.
+
+user telegraf
+topic read baja/#
+
+user car1
+topic write baja/car1/telemetry
+topic write baja/car1/status
+# The last-will/birth flag. Separate from status because it is a bare string,
+# not line protocol -- see server/pc/telegraf.pc.conf.
+topic write baja/car1/lwt
+topic write baja/car1/events
+topic write baja/car1/gps
+topic read  baja/car1/cmd
+
+# Add a block like the above per car:
+# user car2
+# topic write baja/car2/telemetry
+# ...
+
+# ---------------------------------------------------------------------
+# `pit` — the account humans use.
+#
+# Read-only, everywhere. This is what a browser page, MQTT Explorer on a
+# laptop, or a phone app connects with over wss://DOMAIN/mqtt. Because it
+# has no write permission anywhere, handing it out to the whole team --
+# or embedding it in a dashboard page -- cannot cause a car to receive a
+# command. Rotate it at the end of each season anyway.
+# ---------------------------------------------------------------------
+user pit
+topic read baja/#
+
+# If you later want a specific engineer to send commands to a car, give
+# THEM their own account rather than adding write access here:
+#
+# user engineer_rodrigo
+# topic read  baja/#
+# topic write baja/car1/cmd

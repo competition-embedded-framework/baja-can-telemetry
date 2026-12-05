@@ -1,0 +1,125 @@
+# Threshold alerts for the pit station -- REQ-027 (fuel reserve) and REQ-097
+# (battery energy), verified by TST-406. Manual Part 9.8.
+#
+# Provisioned, not clicked: this file is the definition, and Grafana reads it
+# ONLY AT STARTUP (unlike dashboards, which reload every 10 s). After editing:
+#     docker restart pc-grafana-1        (~10 s without the screen; MQTT,
+#                                          Telegraf and InfluxDB keep running)
+# Provisioned rules are read-only in the UI on purpose: change them here.
+#
+# Where the warning shows: the "Alerts" panel at the top of Baja - Live lists
+# both rules and turns red when one fires, and each rule is linked to its own
+# panel (__dashboardUid__/__panelId__), which draws the state change on the
+# graph. No contact point is set up -- the screen IS the alert at the pit.
+#
+# One alert per car: the queries group by the `car` tag, so car1 and car2 fire
+# separately.
+#
+# No data -> OK, not Alerting. A dropped link is not a low tank; it is shown by
+# the "No data for" panel (REQ-022, TST-407). The 5 min look-back keeps the last
+# value through a short outage, so a firing alert does not clear just because
+# the link blinked.
+#
+# THRESHOLDS -- change the number in the `expression` of refId C, and the
+# matching threshold line in baja-live.json (panels 7 and 8):
+#   fuel_pct  <= 20    reserve at 20 % of the tank (1.14 L), the same on the
+#                      driver's panel and here: Phase 1 decision of 2026-12-01
+#                      (DEC-Fase1 v32). REQ-027's text still says 0.9 L.
+#                      DBC v0.3 sends fuel in %; DBC v1.0 sends FUEL_LEVEL.fuel_l
+#                      in litres -- when the car moves to v1.0, change the field
+#                      to fuel_l and the threshold to 1.14.
+#   voltage_v <= 10.0  REQ-097: "less than 14 min of energy left" (two laps of
+#                      410 s). From the discharge curve of the team's battery
+#                      (Rontek/STA homologation of 2026-01-27: Li-Ion 3S, 10.8 V,
+#                      7.8 Ah; 12.75 V -> 9.13 V in 4.92 h at 1.56 A). 14 min of
+#                      reserve sits at ~9.85 V with the whole car at 1.56 A and
+#                      ~9.6 V with only the system at its 1.0 A design current;
+#                      10.0 V is the curve point at 4.46 h, which leaves ~0.72 Ah
+#                      (~28 min at 1.56 A, ~43 min at 1.0 A) -- margin for a table
+#                      with one point every 15 min on a steep final knee. The
+#                      0.06-0.11 V drop up to the panel makes it fire earlier
+#                      still (the safe side). Chosen by the team, 2026-12-02.
+#                      Reads BATTERY_VOLTAGE (DBC v1.0, 0x131) and BATTERY (v0.2);
+#                      DBC v0.3 has no voltage message at all.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: limiares
+    folder: Baja
+    interval: 10s
+    rules:
+      - uid: baja-fuel-reserve
+        title: Combustível na reserva
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: influxdb-baja
+            model:
+              refId: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              query: |-
+                from(bucket: "telemetry")
+                  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+                  |> filter(fn: (r) => r._measurement == "FUEL_LEVEL" and r._field == "fuel_pct")
+                  |> group(columns: ["car"])
+                  |> sort(columns: ["_time"])
+                  |> last()
+                  |> keep(columns: ["_time", "_value", "car"])
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: math, expression: "$B <= 20" }
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        isPaused: false
+        annotations:
+          summary: "Combustível na reserva: {{ $values.B.Value }} % (limiar 20 %)"
+          description: "REQ-027 / TST-406. Reserva a 20 % do tanque (1,14 L)."
+          __dashboardUid__: baja-live
+          __panelId__: "7"
+        labels:
+          requisito: REQ-027
+          ensaio: TST-406
+
+      - uid: baja-battery-low
+        title: Bateria baixa
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: influxdb-baja
+            model:
+              refId: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              query: |-
+                from(bucket: "telemetry")
+                  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+                  |> filter(fn: (r) => (r._measurement == "BATTERY_VOLTAGE" or r._measurement == "BATTERY") and r._field == "voltage_v")
+                  |> group(columns: ["car"])
+                  |> sort(columns: ["_time"])
+                  |> last()
+                  |> keep(columns: ["_time", "_value", "car"])
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: math, expression: "$B <= 10.0" }
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        isPaused: false
+        annotations:
+          summary: "Bateria baixa: {{ $values.B.Value }} V (limiar 10,0 V, ~14 min de reserva com margem)"
+          description: "REQ-097 / TST-406. Limiar pela curva de descarga da bateria Li-Ion 3S 7,8 Ah (homologação STA de 27/01/2026)."
+          __dashboardUid__: baja-live
+          __panelId__: "8"
+        labels:
+          requisito: REQ-097
+          ensaio: TST-406

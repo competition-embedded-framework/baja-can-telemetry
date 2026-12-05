@@ -1,0 +1,157 @@
+# /etc/baja-agent.yaml for LOCAL DEV on the Pi.
+# Reads a virtual CAN bus (vcan0, fed by can_forge.py) and publishes to a
+# plaintext broker on localhost. No TLS, no server, no car hardware.
+#
+# Run it straight from the repo, no install needed:
+#   cd car
+#   python3 baja_agent.py config/agent.local.yaml
+#
+# The ONLY differences from the production agent.yaml are marked <<DEV>>.
+
+car_id: car1
+
+# Run id stamped on every point. `auto` = <UTC timestamp>-<4 random chars>.
+# On the bench, pinning it to a name makes a CSV session easy to find later.
+session: auto
+
+can:
+  interface: vcan0            # <<DEV>> vcan0, not can0 - fed by can_forge.py
+  dbc: baja_bench.dbc         # <<DEV>> the v0.2 file the STM32 nodes and can_forge speak (IDs 256-274).
+                              # The CAR uses baja.dbc (v0.3, IDs 0-4). Relative path; run the agent from car/
+  default_rate_hz: 10
+  # Publish caps per message. can_forge.py forges FASTER than these on purpose,
+  # so you can watch decimation work (IMU forged at 100 Hz -> published 25).
+  rates:
+    WHEEL_SPEED: 20
+    ENGINE_STATUS: 20
+    BRAKE_PRESSURE: 20
+    IMU_ACCEL: 25
+    IMU_GYRO: 25
+    BATTERY: 1
+    DIAGNOSTICS: 1
+
+gps:
+  # <<DEV>> udp, not modemmanager. A bench Pi has no sky -- the car's GNSS
+  # module is real and fine, it just cannot see a satellite from indoors -- and
+  # position on this car does not ride on CAN, so can_forge.py cannot supply
+  # it. tools/gps_forge.py does, from a process of its own:
+  #
+  #   terminal 1:  python3 tools/can_forge.py --channel vcan0
+  #   terminal 2:  python3 tools/gps_forge.py
+  #   terminal 3:  python3 baja_agent.py config/agent.local.yaml
+  #
+  # Why that matters: "no points on the map" looks identical whether the cause
+  # is a disconnected GNSS antenna, a ModemManager permission, a missing
+  # Telegraf topic or a wrong Flux query. With a forged track, an empty map
+  # means the fault is downstream of the agent. Nobody should stand outside
+  # holding a Raspberry Pi to debug a Grafana panel.
+  #
+  # If terminal 2 is not running, the agent logs
+  #   gps udp: nothing received on 127.0.0.1:5005 after 10 s
+  # after ten seconds, and the map stays honestly empty.
+  enabled: true
+  source: udp
+  rate_hz: 1
+
+  # Lap counting from the position above, published as measurement `LAP`
+  # (docs/MANUAL.md Part 7.8). There is no track to configure: the car finds its
+  # own start/finish line as the first place it comes back to, going the same
+  # way, so a session that starts in a distant paddock still works -- lap 1 is
+  # the out-lap and the dashboard hides it by default. Leave `gate` out unless
+  # the line must be somewhere specific (then it is that line from the first
+  # crossing, and lap 1 is a full lap).
+  laps:
+    enabled: true
+    radius_m: 25             # "back at a place it was before"
+    min_loop_m: 150          # road driven before a return can count as a lap
+    min_lap_s: 30            # shortest lap accepted (also the debounce at the line)
+    heading_tol_deg: 45      # a return must be going the same way +- this
+    max_hdop: 6              # fixes worse than this are not used
+    # gate: {lat: -23.5577, lon: -46.7312, heading_deg: 90}   # heading of travel
+  measurement: GPS
+  udp:
+    host: 127.0.0.1          # loopback only; the port has no authentication
+    port: 5005               # must match gps_forge.py --port
+    stale_s: 5               # no datagram for this long -> report no fix
+
+  # ALTERNATIVE, one process fewer: source: fake generates the SAME
+  # figure-eight inside the agent, with no second terminal. Use it when you
+  # only want the map to light up; use udp when you want to start, stop or
+  # re-point the track without restarting the agent (e.g. to watch the "fix
+  # lost" path, or to drive two agents from one track).
+  #
+  # source: fake
+  fake:
+    lat: -23.5577            # Escola Politecnica da USP
+    lon: -46.7312
+    size_m: 150              # figure-eight half-width, metres
+    lap_s: 90                # seconds per lap (~35 km/h mean, Baja-plausible)
+
+mqtt:
+  # Point this at wherever the stack (Mosquitto) runs:
+  #   - the PC server over Tailscale:  baja-server   <-- the default, and correct
+  #                                    once Part 8 is done on both machines
+  #   - a broker on THIS Pi:           localhost
+  #   - the PC over plain LAN:         its LAN IPv4, from `ipconfig` on the PC
+  #       (the LAN adapter, NOT a WSL/Docker 172.x address)
+  #
+  # Prefer the tailnet NAME over a LAN IP. This line used to say 192.168.0.215
+  # and the PC moved to .97 mid-session, which reads as a dead broker.
+  host: baja-server           # <<DEV>>
+  port: 1883                  # <<DEV>> plaintext, not 8883
+  #
+  # WHICH BROKER ARE YOU POINTING AT?
+  #   server/dev/docker-compose.mqtt.yml  - anonymous. Comment `username` out.
+  #   server/dev/docker-compose.dev.yml   - anonymous. Same.
+  #   server/pc/docker-compose.pc.yml     - REQUIRES a username and password.
+  #                                         This is the default below.
+  # Getting this wrong gives `MQTT connect failed: Not authorized`, which is
+  # good news - it means the network is fine and only the credentials are not.
+  # The agent now prints WHICH source it took the password from when that
+  # happens, so "wrong password" and "no password at all" stop looking alike.
+  username: car1
+  #
+  # THE PASSWORD IS NOT IN THIS FILE, AND MUST NOT BE PUT IN IT. This file is
+  # tracked by git and pushed to a public org. A password typed here works
+  # immediately and then waits to be committed, and a pushed secret is spent
+  # no matter what you do to the file afterwards.
+  #
+  # On the Pi, once:
+  #     # ...read the value on the PC, in Git Bash, from the repo root:
+  #     #   grep '^MQTT_CAR1_PASSWORD=' server/pc/.env | cut -d= -f2-
+  #     read -rsp 'paste it: ' PW && printf '%s' "$PW" | sudo tee /etc/baja-agent.secret >/dev/null
+  #     sudo chown root:$(id -gn) /etc/baja-agent.secret
+  #     sudo chmod 640 /etc/baja-agent.secret && unset PW
+  #
+  # 640 and not 600: baja-agent.service runs as ROOT, but on the bench you run
+  # the agent as yourself, and a 600 root-owned file fails only in that second
+  # case. Do not reach for sudo instead -- a bench agent under sudo writes a
+  # root-owned spool the packaged one then cannot use.
+  password_file: /etc/baja-agent.secret
+  #
+  # Alternatives: `password_env: MQTT_CAR1_PASSWORD` for a one-off run, or
+  # `password: <literal>` which still works and is fine for a throwaway
+  # anonymous broker. Most specific wins; a configured source that is empty is
+  # an error, not a silent fallback to anonymous.
+  #
+  # <<DEV>> ca_cert omitted entirely -> plaintext, not TLS. Correct for both the
+  # bench and the PC server; see Part 8 of docs/MANUAL.md for why.
+  topic_prefix: baja
+
+batch:
+  interval_s: 0.2
+  max_points: 500
+  queue_size: 20000
+
+spool:
+  dir: /tmp/baja-spool        # <<DEV>> /tmp, since there's no /data partition
+  max_bytes: 67108864         # 64 MB is plenty for a bench test
+
+archive:                      # a copy of everything published -- MANUAL Part 11.7
+  enabled: true
+  dir: /tmp/baja-sessions     # <<DEV>> /tmp; on the car it is /data/sessions
+  segment_s: 60               # <<DEV>> short, so a bench run shows rotation
+  max_bytes: 268435456        # 256 MB
+  min_free_mb: 50
+
+health_interval_s: 10

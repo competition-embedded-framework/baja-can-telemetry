@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the Baja 4G link watchdog every 60s
+
+[Timer]
+OnBootSec=120
+OnUnitActiveSec=60
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

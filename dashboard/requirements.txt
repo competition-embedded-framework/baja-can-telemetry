@@ -1,0 +1,6 @@
+# Streamlit bench dashboard - install with:  pip install -r requirements.txt
+streamlit>=1.37      # needs st.fragment(run_every=...) for the live refresh
+paho-mqtt>=1.6       # 1.x and 2.x are both handled in collector.py
+pandas>=2.0
+pyarrow>=15          # only for "Export session to Parquet"
+matplotlib>=3.5     # Track tab (offline path plot) and gps_plot.py

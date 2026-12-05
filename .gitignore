@@ -1,0 +1,39 @@
+# Secrets — never commit these
+server/.env
+server/pc/.env
+server/pc/passwd
+server/mosquitto/certs/
+server/mosquitto/passwd
+*.key
+*.pem
+*.crt
+
+# Captured data and recordings
+/data/
+*.ts
+*.log
+sessions/
+dashboard/logs/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+.idea/
+.vscode/
+
+# Scratch
+_to_delete/
+
+# OCI retry config (tenancy-specific OCIDs)
+_old/server/oracle/a1-retry.env
+
+server/pc/.env.*
+!server/pc/.env.example

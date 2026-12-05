@@ -1,0 +1,60 @@
+VERSION "polibaja-v0.3-rear-module"
+
+NS_ :
+	NS_DESC_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+	BA_DEF_DEF_
+	SIG_VALTYPE_
+
+BS_:
+
+BU_: TELEMETRY REAR_MODULE
+
+BO_ 0 ENGINE_STATUS: 8 REAR_MODULE
+ SG_ rpm : 0|32@1- (1,0) [0|8000] "rpm" TELEMETRY
+
+BO_ 1 WHEEL_SPEED: 8 REAR_MODULE
+ SG_ speed_kmh : 0|32@1- (1,0) [0|150] "km/h" TELEMETRY
+
+BO_ 2 BRAKE_PRESSURE: 8 REAR_MODULE
+ SG_ front_bar : 0|32@1- (1,0) [0|150] "bar" TELEMETRY
+
+BO_ 3 BRAKE_PRESSURE_REAR: 8 REAR_MODULE
+ SG_ rear_bar : 0|32@1- (1,0) [0|150] "bar" TELEMETRY
+
+BO_ 4 FUEL_LEVEL: 8 REAR_MODULE
+ SG_ fuel_pct : 0|32@1- (1,0) [0|100] "%" TELEMETRY
+
+CM_ "v0.3 - the rear module's frames, as defined by Rodrigo Tibana Massau
+(2026-10-12). Five messages, IDs 0-4, DLC 8, one IEEE-754 float32
+(little-endian) in bytes 0-3 of each; bytes 4-7 are unused. A frame shorter
+than 8 bytes does NOT decode (the agent drops it, logged at debug level only).
+The v0.2 file (IDs 256-274: IMU, battery, diagnostics, 16-bit scaled
+integers) is kept as baja_bench.dbc - it is what the STM32 bench nodes and
+can_forge.py still speak.
+NOT in this file: IMU_ACCEL, IMU_GYRO, BATTERY, DIAGNOSTICS. If another module
+sends them, they need their own IDs here.
+IDs 0-4 are the HIGHEST arbitration priorities on a CAN bus. The agent
+decodes by ID alone, so any other node on the bus using 0-4 would be read as
+these signals.
+RETIRED v0.1 IDS, STILL DO NOT REUSE: 258 SUSPENSION_TRAVEL, 261 STEERING,
+272 TEMPERATURES.
+Position does NOT ride on CAN. It comes from the SIM7600 GNSS through the
+agent's own gps thread; see docs/MANUAL.md Part 7.";
+CM_ BO_ 0 "Engine crank speed";
+CM_ BO_ 1 "Single instrumented wheel. speed_kmh is deliberately not named
+for a corner: if the sensor moves, nothing downstream has to be renamed.";
+CM_ BO_ 2 "Front brake line pressure. The measurement name BRAKE_PRESSURE is
+kept from v0.2; the rear is the separate message 3.";
+CM_ BO_ 3 "Rear brake line pressure. A separate message, so a separate
+InfluxDB measurement: dashboard queries read both.";
+CM_ BO_ 4 "Fuel tank level, 0-100 %. Was ENGINE_STATUS.fuel_pct in v0.2.";
+
+SIG_VALTYPE_ 0 rpm : 1;
+SIG_VALTYPE_ 1 speed_kmh : 1;
+SIG_VALTYPE_ 2 front_bar : 1;
+SIG_VALTYPE_ 3 rear_bar : 1;
+SIG_VALTYPE_ 4 fuel_pct : 1;

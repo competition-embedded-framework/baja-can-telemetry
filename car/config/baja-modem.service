@@ -1,0 +1,35 @@
+# baja-modem.service — power the 4G HAT on and dial, once, at boot.
+#
+#   sudo cp car/config/baja-modem.service /etc/systemd/system/
+#   sudo systemctl enable --now baja-modem
+#
+# The work is in /opt/baja/modem-boot.sh; the comment block at the top of that
+# file explains why a modem with connection.autoconnect=yes still needs this.
+#
+# ORDERING — read before adding Before=baja-agent.service
+# -------------------------------------------------------
+# It is tempting to make the agent wait for the link. Do not. This unit can
+# spend up to ~70 s deciding whether the module is powered, and the agent is
+# what captures CAN frames -- frames that are gone forever if nothing is
+# listening, whereas a late link costs nothing at all because the agent spools
+# to disk and backfills at the original timestamps (design rule 2). So the two
+# start in parallel and the agent simply publishes into a spool for the first
+# minute. Same reason there is no After=time-sync.target here or on the agent.
+
+[Unit]
+Description=Baja 4G modem power-on and link bring-up
+Documentation=file:/opt/baja/modem-boot.sh
+After=NetworkManager.service ModemManager.service
+Wants=NetworkManager.service ModemManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/baja/modem-boot.sh
+SyslogIdentifier=baja-modem
+# The first boot after install.sh runs the full modem_setup.sh, which switches
+# the USB composition and waits ~30 s for the module to reboot.
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

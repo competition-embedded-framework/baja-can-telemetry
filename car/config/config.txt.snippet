@@ -1,0 +1,69 @@
+# Append to the END of /boot/firmware/config.txt
+# ---- Baja telemetry module — Raspberry Pi 3B+ ----
+#
+# Changed from the Pi Zero 2 W version: see docs/MANUAL.md Part 3.
+# The SIM7600G-H HAT (B) is connected over USB, so it needs nothing here.
+#
+# WHERE these lines go matters. The stock file ends with filtered sections
+# ([cm4], [cm5], [pi5]) followed by a final [all]. Appended at the very end they
+# land under [all] and apply. Pasted above that [all], they land under [pi5]
+# and a 3B+ silently ignores them -- no SPI, no overlay, no error.
+#
+# The stock file also carries a COMMENTED `#dtparam=spi=on` near the top. The
+# uncommented line below is what turns SPI on; the commented one does nothing.
+
+dtparam=spi=on
+
+# CAN controller: Waveshare RS485 CAN HAT (MCP2515 + SIT65HVD230, all 3.3 V).
+# !! `oscillator` MUST MATCH THE CRYSTAL ON YOUR BOARD !!
+#    Read the metal can next to the MCP2515:
+#      12.000  Waveshare HAT, Aug 2019 onward (the one in use):
+#              oscillator=12000000,spimaxfrequency=2000000   <- the line below
+#       8.000  Waveshare HAT, before Aug 2019:
+#              oscillator=8000000,spimaxfrequency=1000000
+#      16.000  the blue MCP2515 + TJA1050 module -- read MANUAL 3.4 FIRST:
+#              oscillator=16000000,spimaxfrequency=10000000
+#    A mismatch means the bit timing is silently wrong with no error message.
+#    Check after the reboot: `ip -det link show can0` must print a `clock` of
+#    HALF the crystal -- 6000000 for the 12 MHz HAT.
+# `interrupt=25` is BCM GPIO25 = physical pin 22.
+#    If your modem's PWRKEY jumper lands on BCM25, move ONE of them --
+#    they cannot share. See MANUAL 3.3.
+dtoverlay=mcp2515-can0,oscillator=12000000,interrupt=25,spimaxfrequency=2000000
+
+# If you moved to an MCP2517FD/MCP2518FD board instead, use:
+# dtoverlay=mcp251xfd,spi0-0,interrupt=25,oscillator=40000000
+
+# Camera. The 3B+ has the FULL-SIZE 15-pin CSI connector -- use the standard
+# ribbon that ships with the camera, NOT the Pi Zero adapter cable.
+camera_auto_detect=1
+
+# Trim things we don't need on a headless telemetry node.
+dtparam=audio=off
+disable_splash=1
+
+# Required on the 3B+ if you ever fall back to controlling the modem over the
+# GPIO UART: Bluetooth owns the PL011 (ttyAMA0) and leaves GPIO14/15 on the
+# mini UART (ttyS0), whose baud rate follows the core clock and drifts.
+# disable-bt gives the PL011 back to GPIO14/15.
+# Harmless to leave enabled when the modem is on USB -- we don't want the
+# Bluetooth radio in the car anyway.
+dtoverlay=disable-bt
+
+# DS3231 RTC (MANUAL 7.7.3). The Pi has no clock of its own; without this the
+# first ~60 s of every boot are stamped by the car's off-time until chrony syncs.
+# The CAN HAT covers pins 1, 3 and 5, so the module goes on a SOFTWARE I2C bus
+# on two free GPIOs -- fitted and measured this way on the Zero 2 W bench
+# (2026-12-02, boot error -0.47 to +0.24 s with no network):
+#   VCC pin 17 (3V3)  SDA pin 16 (GPIO23)  SCL pin 18 (GPIO24)  GND pin 20
+# It shows up as `rtc-ds1307 11-0068` and /dev/rtc0. install.sh adds the udev
+# rule that sets the clock from it at boot. Comment the line out on a board
+# with no module fitted (harmless either way: the driver just finds nothing).
+dtoverlay=i2c-rtc-gpio,ds3231,i2c_gpio_sda=23,i2c_gpio_scl=24
+# Only if the module goes on the hardware I2C pins 3/5 instead (no HAT there):
+# dtparam=i2c_arm=on
+# dtoverlay=i2c-rtc,ds3231
+
+# The 3B+ has 1 GB, so the Zero's CMA pressure is mostly gone. If you still
+# hit CMA allocation failures from the camera pipeline:
+# dtoverlay=vc4-kms-v3d,cma-128

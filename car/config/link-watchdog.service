@@ -1,0 +1,8 @@
+[Unit]
+Description=Baja 4G link watchdog
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/baja/link-watchdog.sh
+SyslogIdentifier=baja-link

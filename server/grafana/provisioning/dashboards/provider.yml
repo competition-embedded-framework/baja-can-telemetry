@@ -1,0 +1,15 @@
+apiVersion: 1
+providers:
+  - name: baja
+    orgId: 1
+    folder: ''
+    type: file
+    disableDeletion: false
+    # editable: true so the paddock can tweak a panel live during a test day.
+    # Edits are lost on restart -- the file on disk wins. Save anything worth
+    # keeping back into server/grafana/dashboards/.
+    editable: true
+    updateIntervalSeconds: 10
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

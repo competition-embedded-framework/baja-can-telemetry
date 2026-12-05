@@ -1,0 +1,1796 @@
+{
+  "uid": "baja-live",
+  "title": "Baja - Live",
+  "tags": [
+    "baja",
+    "dev"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 8,
+  "editable": true,
+  "refresh": "1s",
+  "time": {
+    "from": "now-2m",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": ["1s", "5s", "10s", "30s", "1m"]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "car",
+        "type": "textbox",
+        "label": "Car",
+        "query": "car1",
+        "current": {
+          "text": "car1",
+          "value": "car1"
+        }
+      },
+      {
+        "name": "wheel_in",
+        "type": "textbox",
+        "label": "Wheel Ø (in)",
+        "query": "23",
+        "current": {
+          "text": "23",
+          "value": "23"
+        }
+      },
+      {
+        "name": "ratio_min_kmh",
+        "type": "textbox",
+        "label": "Min speed for ratio (km/h)",
+        "query": "3",
+        "current": {
+          "text": "3",
+          "value": "3"
+        }
+      },
+      {
+        "name": "brake_min_bar",
+        "type": "textbox",
+        "label": "Braking threshold (bar)",
+        "query": "5",
+        "current": {
+          "text": "5",
+          "value": "5"
+        }
+      },
+      {
+        "name": "lap_hide_first",
+        "type": "textbox",
+        "label": "Hide first N laps",
+        "query": "1",
+        "current": {
+          "text": "1",
+          "value": "1"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 40,
+      "type": "stat",
+      "title": "Sem dados há (REQ-022)",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "description": "TST-407. Age of the STALEST message of ${car}'s current session: for each message, the time since its newest point reached the database (capture time on the Pi vs. now on the PC), and the oldest of those. 'Mais atrasada' names that message. A partial CAN failure (one node gone, another still sending) turns this red, which the newest-point age missed. Green < 3 s, orange 3-6 s, red >= 6 s; '> 6 h' when nothing arrived in six hours. The LWT state (online/offline) is the broker's view of the car's MQTT session: it lags a dead 4G link by up to 1.5 x keepalive, so the counter is the faster sign. Manual Part 9.8.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "import \"array\"\n// REQ-022 / TST-407: seconds since the newest point of the STALEST message of the\n// car's current session (the \"session\" tag of the newest point). Taking the stalest\n// message, not the newest one, makes a partial CAN failure show: in TST-407 (03/12)\n// one node left alone on the bus kept re-sending the same frame (no ACK, the MOD-04\n// only listens), ENGINE_STATUS kept arriving frozen and the old max(_time) stayed\n// green while brakes, speed and fuel had stopped. \"Mais atrasada\" names the message.\n// Left out: health (every 10 s) and link (retained LWT), which would hide a dead CAN\n// feed, and GPS, which only publishes with a fix (it has its own GNSS panel).\n// Messages from earlier sessions do not count, so a message that existed only in a\n// test does not keep this red. Time = the Pi's capture time: after an outage the\n// backfill lands at its own timestamps and this drops to ~0 only with LIVE data.\n// Normal reading: 1-2.5 s (FUEL_LEVEL is 1 Hz). Negative = Pi clock ahead of the PC.\n// Fallbacks (always red-able, never blank): session with no CAN yet -> age of the newest\n// CAN point of any session; nothing in 6 h -> 21600 s.\nbase = from(bucket: \"telemetry\")\n  |> range(start: -6h)\n  |> filter(fn: (r) => r.car == \"${car}\" and r._measurement != \"health\" and r._measurement != \"link\")\n  |> last()\n  |> keep(columns: [\"_time\", \"_measurement\", \"session\"])\n  |> group()\ns = base |> sort(columns: [\"_time\"], desc: true) |> limit(n: 1) |> findColumn(fn: (key) => true, column: \"session\")\nsess = if length(arr: s) > 0 then s[0] else \"\"\nage = (t) => float(v: int(v: now()) - int(v: t)) / 1000000000.0\nnaSessao = base\n  |> filter(fn: (r) => r._measurement != \"GPS\" and r.session == sess)\n  |> group(columns: [\"_measurement\"]) |> max(column: \"_time\") |> group()\n  |> min(column: \"_time\")\n  |> map(fn: (r) => ({p: 0, \"Sem dados há\": age(t: r._time), \"Mais atrasada\": r._measurement}))\nqualquer = base\n  |> filter(fn: (r) => r._measurement != \"GPS\")\n  |> max(column: \"_time\")\n  |> map(fn: (r) => ({p: 1, \"Sem dados há\": age(t: r._time), \"Mais atrasada\": \"nenhuma nesta sessão (último: \" + r._measurement + \")\"}))\nnada = array.from(rows: [{p: 2, \"Sem dados há\": 21600.0, \"Mais atrasada\": \"nenhuma em 6 h\"}])\nunion(tables: [naSessao, qualquer, nada])\n  |> sort(columns: [\"p\"])\n  |> limit(n: 1)\n  |> keep(columns: [\"Sem dados há\", \"Mais atrasada\"])"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"link\" and r.car == \"${car}\")\n  |> last()\n  |> map(fn: (r) => ({_time: r._time, \"Enlace (LWT)\": r._value}))\n  |> keep(columns: [\"Enlace (LWT)\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 1,
+          "noValue": "> 6 h",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 3
+              },
+              {
+                "color": "red",
+                "value": 6
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Enlace (LWT)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "online": {
+                        "text": "online",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "offline": {
+                        "text": "offline",
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Mais atrasada"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 41,
+      "type": "alertlist",
+      "title": "Alertas (REQ-027, REQ-097)",
+      "gridPos": {
+        "h": 5,
+        "w": 18,
+        "x": 6,
+        "y": 0
+      },
+      "description": "TST-406. Lists the provisioned threshold rules linked to this dashboard (server/grafana/provisioning/alerting/baja-alertas.yml): fuel <= 20 % and battery <= 10.0 V (14 min of reserve, with margin, on the team battery's discharge curve). A firing rule turns red here, one line per car. Rules are evaluated every 10 s. Manual Part 9.8.",
+      "options": {
+        "viewMode": "list",
+        "groupMode": "default",
+        "groupBy": [],
+        "maxItems": 20,
+        "sortOrder": 1,
+        "dashboardAlerts": true,
+        "alertName": "",
+        "alertInstanceLabelFilter": "",
+        "folder": null,
+        "showInstances": true,
+        "stateFilter": {
+          "firing": true,
+          "pending": true,
+          "noData": true,
+          "normal": true,
+          "error": true
+        },
+        "datasource": "grafana"
+      }
+    },
+    {
+      "id": 26,
+      "type": "stat",
+      "title": "Laps",
+      "description": "Laps completed in the latest session of the time range, not counting the first 'Hide first N laps' (box at the top). The agent finds the start/finish line on its own: it is the first place the car comes back to, going the same way (docs/MANUAL.md Part 7.8).",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "import \"array\"\n// LAP points are written by the agent when the car crosses its own start/finish line.\nhide = float(v: \"${lap_hide_first}\")\nraw = from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"LAP\" and r.car == \"${car}\")\n  |> filter(fn: (r) => r._field == \"lap\" or r._field == \"lap_time_s\")\n  |> toFloat()\n  |> group()\n// lap numbers restart every session, so show the most recent session in the range;\n// the sentinel row keeps findRecord from failing when there is no lap at all\ncur = union(tables: [raw |> keep(columns: [\"_time\", \"session\"]),\n                     array.from(rows: [{_time: 2000-01-01T00:00:00Z, session: \"\"}])])\n  |> group()\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 1)\n  |> findRecord(fn: (key) => true, idx: 0)\nlaps = raw\n  |> filter(fn: (r) => r.session == cur.session)\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.lap and exists r.lap_time_s and r.lap > hide)\n  |> sort(columns: [\"lap\"])\nbest = union(tables: [laps |> keep(columns: [\"lap_time_s\"]),\n                      array.from(rows: [{lap_time_s: 1000000000.0}])])\n  |> group()\n  |> min(column: \"lap_time_s\")\n  |> findRecord(fn: (key) => true, idx: 0)\n// m:ss.mmm as text: Grafana's own duration units print 01m:02s:950ms\np2 = (n) => if n < 10 then \"0\" + string(v: n) else string(v: n)\np3 = (n) => if n < 10 then \"00\" + string(v: n) else if n < 100 then \"0\" + string(v: n) else string(v: n)\nfmt = (sec) => {\n  ms = int(v: sec * 1000.0 + 0.5)\n  return string(v: ms / 60000) + \":\" + p2(n: (ms % 60000) / 1000) + \".\" + p3(n: ms % 1000)\n}\nlaps\n  |> map(fn: (r) => ({_time: r._time, laps: r.lap}))"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "count"
+          ],
+          "fields": "/^(laps|last|best|vs_best_s)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 27,
+      "type": "stat",
+      "title": "Last lap",
+      "description": "Time of the most recent lap. +-1-2 s: the GPS gives one fix per second.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 7,
+        "x": 4,
+        "y": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "import \"array\"\n// LAP points are written by the agent when the car crosses its own start/finish line.\nhide = float(v: \"${lap_hide_first}\")\nraw = from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"LAP\" and r.car == \"${car}\")\n  |> filter(fn: (r) => r._field == \"lap\" or r._field == \"lap_time_s\")\n  |> toFloat()\n  |> group()\n// lap numbers restart every session, so show the most recent session in the range;\n// the sentinel row keeps findRecord from failing when there is no lap at all\ncur = union(tables: [raw |> keep(columns: [\"_time\", \"session\"]),\n                     array.from(rows: [{_time: 2000-01-01T00:00:00Z, session: \"\"}])])\n  |> group()\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 1)\n  |> findRecord(fn: (key) => true, idx: 0)\nlaps = raw\n  |> filter(fn: (r) => r.session == cur.session)\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.lap and exists r.lap_time_s and r.lap > hide)\n  |> sort(columns: [\"lap\"])\nbest = union(tables: [laps |> keep(columns: [\"lap_time_s\"]),\n                      array.from(rows: [{lap_time_s: 1000000000.0}])])\n  |> group()\n  |> min(column: \"lap_time_s\")\n  |> findRecord(fn: (key) => true, idx: 0)\n// m:ss.mmm as text: Grafana's own duration units print 01m:02s:950ms\np2 = (n) => if n < 10 then \"0\" + string(v: n) else string(v: n)\np3 = (n) => if n < 10 then \"00\" + string(v: n) else if n < 100 then \"0\" + string(v: n) else string(v: n)\nfmt = (sec) => {\n  ms = int(v: sec * 1000.0 + 0.5)\n  return string(v: ms / 60000) + \":\" + p2(n: (ms % 60000) / 1000) + \".\" + p3(n: ms % 1000)\n}\nlaps\n  |> tail(n: 1)\n  |> map(fn: (r) => ({_time: r._time, last: fmt(sec: r.lap_time_s)}))"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(laps|last|best|vs_best_s)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 28,
+      "type": "stat",
+      "title": "Best lap",
+      "description": "Fastest lap among those shown.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 7,
+        "x": 11,
+        "y": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "import \"array\"\n// LAP points are written by the agent when the car crosses its own start/finish line.\nhide = float(v: \"${lap_hide_first}\")\nraw = from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"LAP\" and r.car == \"${car}\")\n  |> filter(fn: (r) => r._field == \"lap\" or r._field == \"lap_time_s\")\n  |> toFloat()\n  |> group()\n// lap numbers restart every session, so show the most recent session in the range;\n// the sentinel row keeps findRecord from failing when there is no lap at all\ncur = union(tables: [raw |> keep(columns: [\"_time\", \"session\"]),\n                     array.from(rows: [{_time: 2000-01-01T00:00:00Z, session: \"\"}])])\n  |> group()\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 1)\n  |> findRecord(fn: (key) => true, idx: 0)\nlaps = raw\n  |> filter(fn: (r) => r.session == cur.session)\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.lap and exists r.lap_time_s and r.lap > hide)\n  |> sort(columns: [\"lap\"])\nbest = union(tables: [laps |> keep(columns: [\"lap_time_s\"]),\n                      array.from(rows: [{lap_time_s: 1000000000.0}])])\n  |> group()\n  |> min(column: \"lap_time_s\")\n  |> findRecord(fn: (key) => true, idx: 0)\n// m:ss.mmm as text: Grafana's own duration units print 01m:02s:950ms\np2 = (n) => if n < 10 then \"0\" + string(v: n) else string(v: n)\np3 = (n) => if n < 10 then \"00\" + string(v: n) else if n < 100 then \"0\" + string(v: n) else string(v: n)\nfmt = (sec) => {\n  ms = int(v: sec * 1000.0 + 0.5)\n  return string(v: ms / 60000) + \":\" + p2(n: (ms % 60000) / 1000) + \".\" + p3(n: ms % 1000)\n}\nlaps\n  |> filter(fn: (r) => r.lap_time_s == best.lap_time_s)\n  |> tail(n: 1)\n  |> map(fn: (r) => ({_time: r._time, best: fmt(sec: r.lap_time_s)}))"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(laps|last|best|vs_best_s)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 29,
+      "type": "stat",
+      "title": "Last lap vs best",
+      "description": "Last lap minus the best lap shown. Green or zero = it is the best; red = slower.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "import \"array\"\n// LAP points are written by the agent when the car crosses its own start/finish line.\nhide = float(v: \"${lap_hide_first}\")\nraw = from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"LAP\" and r.car == \"${car}\")\n  |> filter(fn: (r) => r._field == \"lap\" or r._field == \"lap_time_s\")\n  |> toFloat()\n  |> group()\n// lap numbers restart every session, so show the most recent session in the range;\n// the sentinel row keeps findRecord from failing when there is no lap at all\ncur = union(tables: [raw |> keep(columns: [\"_time\", \"session\"]),\n                     array.from(rows: [{_time: 2000-01-01T00:00:00Z, session: \"\"}])])\n  |> group()\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 1)\n  |> findRecord(fn: (key) => true, idx: 0)\nlaps = raw\n  |> filter(fn: (r) => r.session == cur.session)\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.lap and exists r.lap_time_s and r.lap > hide)\n  |> sort(columns: [\"lap\"])\nbest = union(tables: [laps |> keep(columns: [\"lap_time_s\"]),\n                      array.from(rows: [{lap_time_s: 1000000000.0}])])\n  |> group()\n  |> min(column: \"lap_time_s\")\n  |> findRecord(fn: (key) => true, idx: 0)\n// m:ss.mmm as text: Grafana's own duration units print 01m:02s:950ms\np2 = (n) => if n < 10 then \"0\" + string(v: n) else string(v: n)\np3 = (n) => if n < 10 then \"00\" + string(v: n) else if n < 100 then \"0\" + string(v: n) else string(v: n)\nfmt = (sec) => {\n  ms = int(v: sec * 1000.0 + 0.5)\n  return string(v: ms / 60000) + \":\" + p2(n: (ms % 60000) / 1000) + \".\" + p3(n: ms % 1000)\n}\nlaps\n  |> map(fn: (r) => ({_time: r._time, vs_best_s: r.lap_time_s - best.lap_time_s}))"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(laps|last|best|vs_best_s)$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: s",
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.0005
+              },
+              {
+                "color": "red",
+                "value": 2
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 30,
+      "type": "table",
+      "title": "Lap times",
+      "description": "One row per lap, latest first. Lap 1 is hidden by default (it starts wherever the car joined the circuit); change 'Hide first N laps' at the top to show it. 'vs best' is the gap to the fastest lap shown, 'vs prev' to the lap before. Times are +-1-2 s: one GPS fix per second.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 10,
+        "x": 0,
+        "y": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "import \"array\"\n// LAP points are written by the agent when the car crosses its own start/finish line.\nhide = float(v: \"${lap_hide_first}\")\nraw = from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"LAP\" and r.car == \"${car}\")\n  |> filter(fn: (r) => r._field == \"lap\" or r._field == \"lap_time_s\")\n  |> toFloat()\n  |> group()\n// lap numbers restart every session, so show the most recent session in the range;\n// the sentinel row keeps findRecord from failing when there is no lap at all\ncur = union(tables: [raw |> keep(columns: [\"_time\", \"session\"]),\n                     array.from(rows: [{_time: 2000-01-01T00:00:00Z, session: \"\"}])])\n  |> group()\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 1)\n  |> findRecord(fn: (key) => true, idx: 0)\nlaps = raw\n  |> filter(fn: (r) => r.session == cur.session)\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.lap and exists r.lap_time_s and r.lap > hide)\n  |> sort(columns: [\"lap\"])\nbest = union(tables: [laps |> keep(columns: [\"lap_time_s\"]),\n                      array.from(rows: [{lap_time_s: 1000000000.0}])])\n  |> group()\n  |> min(column: \"lap_time_s\")\n  |> findRecord(fn: (key) => true, idx: 0)\n// m:ss.mmm as text: Grafana's own duration units print 01m:02s:950ms\np2 = (n) => if n < 10 then \"0\" + string(v: n) else string(v: n)\np3 = (n) => if n < 10 then \"00\" + string(v: n) else if n < 100 then \"0\" + string(v: n) else string(v: n)\nfmt = (sec) => {\n  ms = int(v: sec * 1000.0 + 0.5)\n  return string(v: ms / 60000) + \":\" + p2(n: (ms % 60000) / 1000) + \".\" + p3(n: ms % 1000)\n}\nlaps\n  |> duplicate(column: \"lap_time_s\", as: \"vs_prev\")\n  |> difference(columns: [\"vs_prev\"], keepFirst: true)\n  |> map(fn: (r) => ({lap: int(v: r.lap), time: fmt(sec: r.lap_time_s),\n                      vs_best: r.lap_time_s - best.lap_time_s, vs_prev: r.vs_prev,\n                      best: if r.lap_time_s == best.lap_time_s then \"BEST\" else \"\"}))\n  |> sort(columns: [\"lap\"], desc: true)"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "lap": 0,
+              "time": 1,
+              "vs_best": 2,
+              "vs_prev": 3,
+              "best": 4
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "right",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lap"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Lap"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.align",
+                "value": "center"
+              },
+              {
+                "id": "custom.width",
+                "value": 60
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "time"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Time"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs_best"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "vs best"
+              },
+              {
+                "id": "unit",
+                "value": "suffix: s"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "purple",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 0.0005
+                    },
+                    {
+                      "color": "orange",
+                      "value": 0.5
+                    },
+                    {
+                      "color": "red",
+                      "value": 2
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vs_prev"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "vs prev"
+              },
+              {
+                "id": "unit",
+                "value": "suffix: s"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "text",
+                      "value": 0.0005
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "best"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": " "
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              },
+              {
+                "id": "custom.align",
+                "value": "center"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 31,
+      "type": "trend",
+      "title": "Lap time per lap",
+      "description": "Lap time against lap number for the latest session, with the best lap as a dashed line. A trend that falls then flattens is the driver learning the track; a step up is traffic, a mistake or a fault.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 14,
+        "x": 10,
+        "y": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "import \"array\"\n// LAP points are written by the agent when the car crosses its own start/finish line.\nhide = float(v: \"${lap_hide_first}\")\nraw = from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"LAP\" and r.car == \"${car}\")\n  |> filter(fn: (r) => r._field == \"lap\" or r._field == \"lap_time_s\")\n  |> toFloat()\n  |> group()\n// lap numbers restart every session, so show the most recent session in the range;\n// the sentinel row keeps findRecord from failing when there is no lap at all\ncur = union(tables: [raw |> keep(columns: [\"_time\", \"session\"]),\n                     array.from(rows: [{_time: 2000-01-01T00:00:00Z, session: \"\"}])])\n  |> group()\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 1)\n  |> findRecord(fn: (key) => true, idx: 0)\nlaps = raw\n  |> filter(fn: (r) => r.session == cur.session)\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.lap and exists r.lap_time_s and r.lap > hide)\n  |> sort(columns: [\"lap\"])\nbest = union(tables: [laps |> keep(columns: [\"lap_time_s\"]),\n                      array.from(rows: [{lap_time_s: 1000000000.0}])])\n  |> group()\n  |> min(column: \"lap_time_s\")\n  |> findRecord(fn: (key) => true, idx: 0)\n// m:ss.mmm as text: Grafana's own duration units print 01m:02s:950ms\np2 = (n) => if n < 10 then \"0\" + string(v: n) else string(v: n)\np3 = (n) => if n < 10 then \"00\" + string(v: n) else if n < 100 then \"0\" + string(v: n) else string(v: n)\nfmt = (sec) => {\n  ms = int(v: sec * 1000.0 + 0.5)\n  return string(v: ms / 60000) + \":\" + p2(n: (ms % 60000) / 1000) + \".\" + p3(n: ms % 1000)\n}\nlaps\n  |> map(fn: (r) => ({lap: r.lap, lap_time_s: r.lap_time_s, best_s: best.lap_time_s}))"
+        }
+      ],
+      "options": {
+        "xField": "lap",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "min",
+            "mean"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: s",
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "always",
+            "pointSize": 7,
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lap"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "displayName",
+                "value": "Lap"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lap_time_s"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Lap time"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "best_s"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Best"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Fuel level",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 21
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "thresholdsStyle": {
+              "mode": "dashed+area"
+            }
+          },
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "transparent",
+                "value": 20
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "last",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => (r._measurement == \"ENGINE_STATUS\" or r._measurement == \"FUEL_LEVEL\"))\n  |> filter(fn: (r) => r.car == \"${car}\")\n  |> filter(fn: (r) => contains(value: r._field, set: [\"fuel_pct\"]))\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ],
+      "description": " Reads ENGINE_STATUS.fuel_pct (bench, DBC v0.2) and FUEL_LEVEL.fuel_pct (the car, DBC v0.3). Red band = fuel reserve (<= 20 %, REQ-027); the alert rule 'Combustível na reserva' is linked to this panel."
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Brake pressure",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 21
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pressurebar",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "last",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => (r._measurement == \"BRAKE_PRESSURE\" or r._measurement == \"BRAKE_PRESSURE_REAR\"))\n  |> filter(fn: (r) => r.car == \"${car}\")\n  |> filter(fn: (r) => contains(value: r._field, set: [\"front_bar\", \"rear_bar\"]))\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ],
+      "description": " Reads BRAKE_PRESSURE (front, and rear on the bench) and BRAKE_PRESSURE_REAR (the car's rear module, DBC v0.3)."
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Engine RPM",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 29
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "rotrpm",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "last",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"ENGINE_STATUS\")\n  |> filter(fn: (r) => r.car == \"${car}\")\n  |> filter(fn: (r) => contains(value: r._field, set: [\"rpm\"]))\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Wheel speed",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 29
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "velocitykmh",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "last",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"WHEEL_SPEED\")\n  |> filter(fn: (r) => r.car == \"${car}\")\n  |> filter(fn: (r) => contains(value: r._field, set: [\"speed_kmh\"]))\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Battery voltage",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 37
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "volt",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "thresholdsStyle": {
+              "mode": "dashed+area"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "transparent",
+                "value": 10.0
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "last",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => (r._measurement == \"BATTERY_VOLTAGE\" or r._measurement == \"BATTERY\"))\n  |> filter(fn: (r) => r.car == \"${car}\")\n  |> filter(fn: (r) => contains(value: r._field, set: [\"voltage_v\"]))\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)"
+        }
+      ],
+      "description": "Reads BATTERY_VOLTAGE (DBC v1.0) and BATTERY (v0.2); DBC v0.3 has no voltage message. Red band = alert threshold 10.0 V (REQ-097: ~14 min of reserve with margin, Li-Ion 3S 7.8 Ah discharge curve), linked rule 'Bateria baixa'."
+    },
+    {
+      "id": 22,
+      "type": "text",
+      "title": "Camera",
+      "description": "Live camera from the car: rpicam-vid -> SRT -> MediaMTX (server/pc/mediamtx.pc.yml) -> WebRTC. docs/MANUAL.md Part 14.\n\nREAD BEFORE EDITING THIS PANEL. It is a text panel whose <script> creates ONE <iframe> to MediaMTX's player page and attaches it to document.body -- outside the panel -- then moves it over the black placeholder every frame. A plain <iframe> in the HTML does NOT work and fails silently (black forever): Grafana 11's text panel re-inserts its whole HTML on every dashboard refresh (dangerously-set-html-content with allowRerender), this dashboard refreshes every 1 s, and a WebRTC handshake takes 0.5-2 s, so each refresh killed the connection before it finished. Found on the bench prototype. The iframe also cannot live inside the panel for a second reason: the panel's scroll container has CSS `contain: strict`, which traps position:fixed.\n\nThe player URL is built from the address you opened Grafana with (localhost or baja-server) on port 8889, and the path is the dashboard's Car variable -- so there is no IP to keep in sync here. Scripts in text panels run only because docker-compose.pc.yml sets GF_PANELS_DISABLE_SANITIZE_HTML=true; without it you see the 'script did not run' message. Leaving the dashboard hides the iframe at once and hangs up after ~5 s.",
+      "gridPos": {
+        "h": 11,
+        "w": 9,
+        "x": 0,
+        "y": 45
+      },
+      "options": {
+        "mode": "html",
+        "content": "<div id=\"baja-cam-slot\" data-path=\"${car}\" style=\"height:100%;min-height:100px;background:#000;color:#9a9a9a;font:12px/1.5 sans-serif;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px;box-sizing:border-box\">\n<span id=\"baja-cam-msg\">Camera panel script did not run.<br>Grafana needs GF_PANELS_DISABLE_SANITIZE_HTML=true<br>(server/pc/docker-compose.pc.yml). Read this panel's description.</span>\n</div>\n<script>\n(function () {\n  /* One iframe per page, owned by this loop -- NOT by the panel. Why: panel description. */\n  var W = window;\n  if (W.__bajaCam) { return; }\n  var PORT = 8889;\n  var cam = { f: null, src: '', slot: null, clips: [], gone: 0 };\n  W.__bajaCam = cam;\n\n  function clippers(el) {\n    var out = [];\n    for (var p = el.parentElement; p && p !== document.body; p = p.parentElement) {\n      var cs = getComputedStyle(p);\n      if (cs.overflowY !== 'visible' || cs.overflowX !== 'visible') { out.push(p); }\n    }\n    return out;\n  }\n\n  function hide() { if (cam.f) { cam.f.style.display = 'none'; } }\n\n  function tick() {\n    var slot = document.getElementById('baja-cam-slot');\n    if (!slot) {\n      hide();\n      /* ~5 s away from this dashboard (Grafana is a single-page app): hang up. */\n      if (++cam.gone > 300) {\n        if (cam.f) { cam.f.remove(); }\n        W.__bajaCam = null;\n        return;\n      }\n      requestAnimationFrame(tick);\n      return;\n    }\n    cam.gone = 0;\n\n    if (slot !== cam.slot) {\n      cam.slot = slot;\n      cam.clips = clippers(slot);\n      var msg = document.getElementById('baja-cam-msg');\n      if (msg) { msg.innerHTML = 'connecting to the camera&hellip;<br>(no picture after ~10 s: MANUAL Part 14, troubleshooting)'; }\n    }\n\n    var path = slot.getAttribute('data-path') || 'car1';\n    var src = location.protocol + '//' + location.hostname + ':' + PORT + '/' +\n              encodeURIComponent(path) + '/?controls=false&muted=true&autoplay=true&playsinline=true';\n    if (!cam.f) {\n      cam.f = document.createElement('iframe');\n      cam.f.setAttribute('allow', 'autoplay; fullscreen');\n      cam.f.setAttribute('title', 'Baja camera');\n      cam.f.style.cssText = 'position:fixed;border:0;margin:0;padding:0;z-index:5;background:transparent;display:none';\n      document.body.appendChild(cam.f);\n    }\n    if (src !== cam.src) { cam.f.src = src; cam.src = src; }\n\n    var r = slot.getBoundingClientRect();\n    var t = 0, l = 0, b = window.innerHeight, rt = window.innerWidth;\n    for (var i = 0; i < cam.clips.length; i++) {\n      var c = cam.clips[i].getBoundingClientRect();\n      if (c.top > t) { t = c.top; }\n      if (c.left > l) { l = c.left; }\n      if (c.bottom < b) { b = c.bottom; }\n      if (c.right < rt) { rt = c.right; }\n    }\n    var ct = Math.max(0, t - r.top), cl = Math.max(0, l - r.left);\n    var cb = Math.max(0, r.bottom - b), cr = Math.max(0, r.right - rt);\n    if (r.width < 20 || r.height < 20 || ct + cb >= r.height || cl + cr >= r.width) {\n      hide();\n    } else {\n      var s = cam.f.style;\n      s.left = r.left + 'px'; s.top = r.top + 'px';\n      s.width = r.width + 'px'; s.height = r.height + 'px';\n      s.clipPath = 'inset(' + ct + 'px ' + cr + 'px ' + cb + 'px ' + cl + 'px)';\n      s.display = 'block';\n    }\n    requestAnimationFrame(tick);\n  }\n  tick();\n})();\n</script>\n",
+        "code": {
+          "language": "plaintext",
+          "showLineNumbers": false,
+          "showMiniMap": false
+        }
+      },
+      "transparent": false
+    },
+    {
+      "id": 20,
+      "type": "geomap",
+      "title": "Track — position, coloured by speed",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "description": "Position from the GPS measurement, drawn as markers plus a route line. THE MAP VIEW IS FIXED, not auto-fitted: centre -23.5577, -46.7312 (Poli-USP) at zoom 16. When you test somewhere else, edit this panel -> Map view -> and set the new centre; 'Fit data layers' does not work on Grafana 11.1.0 with a stationary car (MANUAL Part 7.4). The dashboard refreshes every 1s and the panel re-applies its view on each refresh, so zooming by hand does not stick -- pause the refresh (top right -> Off) to explore the map. Basemap tiles are fetched by YOUR BROWSER: with no internet the track still draws on a blank background; for a guaranteed-offline plot use dashboard/gps_plot.py.",
+      "gridPos": {
+        "h": 11,
+        "w": 9,
+        "x": 9,
+        "y": 45
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "velocitykmh",
+          "color": {
+            "mode": "continuous-GrYlRd"
+          },
+          "custom": {
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "view": {
+          "id": "coords",
+          "lat": -23.5577,
+          "lon": -46.7312,
+          "zoom": 16,
+          "allLayers": true
+        },
+        "controls": {
+          "showZoom": true,
+          "mouseWheelZoom": true,
+          "showAttribution": true,
+          "showScale": true,
+          "showMeasure": true,
+          "showDebug": false
+        },
+        "basemap": {
+          "type": "osm-standard",
+          "name": "Basemap",
+          "config": {}
+        },
+        "layers": [
+          {
+            "type": "markers",
+            "name": "Points",
+            "tooltip": true,
+            "location": {
+              "mode": "coords",
+              "latitude": "lat",
+              "longitude": "lon"
+            },
+            "config": {
+              "style": {
+                "color": {
+                  "field": "speed_kmh",
+                  "fixed": "dark-blue"
+                },
+                "opacity": 0.9,
+                "size": {
+                  "fixed": 4,
+                  "min": 3,
+                  "max": 6
+                },
+                "symbol": {
+                  "mode": "fixed",
+                  "fixed": "img/icons/marker/circle.svg"
+                },
+                "symbolAlign": {
+                  "horizontal": "center",
+                  "vertical": "center"
+                },
+                "textConfig": {
+                  "fontSize": 12,
+                  "offsetX": 0,
+                  "offsetY": 0,
+                  "textAlign": "center",
+                  "textBaseline": "middle"
+                }
+              },
+              "showLegend": false
+            }
+          },
+          {
+            "type": "route",
+            "name": "Track",
+            "tooltip": true,
+            "location": {
+              "mode": "coords",
+              "latitude": "lat",
+              "longitude": "lon"
+            },
+            "config": {
+              "style": {
+                "color": {
+                  "field": "speed_kmh",
+                  "fixed": "dark-green"
+                },
+                "opacity": 0.8,
+                "lineWidth": 4,
+                "size": {
+                  "fixed": 4,
+                  "min": 2,
+                  "max": 8
+                }
+              },
+              "arrow": 0
+            }
+          }
+        ],
+        "tooltip": {
+          "mode": "details"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"GPS\")\n  |> filter(fn: (r) => r.car == \"${car}\")\n  |> filter(fn: (r) => contains(value: r._field, set: [\"lat\", \"lon\", \"speed_kmh\"]))\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.lat and exists r.lon)\n  // One bad row spans an ocean and destroys the auto-zoom for the whole\n  // session. (0,0) is what an uninitialised GNSS struct serialises to.\n  |> filter(fn: (r) => r.lat >= -90.0 and r.lat <= 90.0)\n  |> filter(fn: (r) => r.lon >= -180.0 and r.lon <= 180.0)\n  |> filter(fn: (r) => r.lat * r.lat + r.lon * r.lon > 0.0000001)\n  |> keep(columns: [\"_time\", \"lat\", \"lon\", \"speed_kmh\"])\n  |> sort(columns: [\"_time\"])"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "stat",
+      "title": "GNSS",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "description": "Straight from the agent's health record, so this answers 'is the GPS working?' without waiting to see whether points appear on the map. fix 0 = searching, 1 = GPS fix, 2 = differential. fix age counts seconds since the last good position; -1 means there has not been one yet this session.",
+      "gridPos": {
+        "h": 11,
+        "w": 6,
+        "x": 18,
+        "y": 45
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gps_fix"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Fix"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "searching",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "GPS",
+                        "color": "green",
+                        "index": 1
+                      },
+                      "2": {
+                        "text": "DGPS",
+                        "color": "green",
+                        "index": 2
+                      },
+                      "-1": {
+                        "text": "unknown",
+                        "color": "orange",
+                        "index": 3
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gps_sats"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Satellites"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 4
+                    },
+                    {
+                      "color": "green",
+                      "value": 6
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gps_hdop"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "HDOP"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 2
+                    },
+                    {
+                      "color": "red",
+                      "value": 5
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gps_fix_age_s"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Fix age"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 5
+                    },
+                    {
+                      "color": "red",
+                      "value": 30
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "vertical",
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"health\")\n  |> filter(fn: (r) => r.car == \"${car}\")\n  |> filter(fn: (r) => contains(value: r._field, set: [\"gps_fix\", \"gps_sats\", \"gps_hdop\", \"gps_fix_age_s\"]))\n  |> last()"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "xychart",
+      "title": "CVT curve — engine RPM × speed",
+      "description": "Each dot is 200 ms of driving: X = wheel speed (km/h), Y = engine RPM. A healthy CVT draws a narrow band that rises, flattens where the belt reaches its low ratio, then rises again; a wide or sagging cloud means slip or a clutch that is not shifting where you expect. Uses the last 15 minutes whatever the dashboard range is (panel time override). XY Chart is a beta panel in Grafana 11.1.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "timeFrom": "15m",
+      "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 0,
+        "y": 56
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r.car == \"${car}\")\n  |> filter(fn: (r) => (r._measurement == \"ENGINE_STATUS\" and r._field == \"rpm\") or (r._measurement == \"WHEEL_SPEED\" and r._field == \"speed_kmh\"))\n  |> aggregateWindow(every: 200ms, fn: mean, createEmpty: false)\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.rpm and exists r.speed_kmh)\n  |> keep(columns: [\"speed_kmh\", \"rpm\"])"
+        }
+      ],
+      "options": {
+        "seriesMapping": "auto",
+        "dims": {
+          "frame": 0,
+          "x": "Speed",
+          "exclude": []
+        },
+        "series": [],
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "show": "points",
+            "pointSize": {
+              "fixed": 4,
+              "min": 2,
+              "max": 10
+            },
+            "pointColor": {
+              "fixed": "#5794F2"
+            },
+            "lineWidth": 1,
+            "axisPlacement": "auto",
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "speed_kmh"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "velocitykmh"
+              },
+              {
+                "id": "displayName",
+                "value": "Speed"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rpm"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "rotrpm"
+              },
+              {
+                "id": "displayName",
+                "value": "Engine RPM"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Gear ratio — engine RPM / axle RPM",
+      "description": "Engine RPM divided by axle RPM, over time. Axle RPM is not measured: it is the wheel speed divided by the wheel circumference (diameter in the 'Wheel Ø (in)' box at the top, 23 in). Ratio = RPM / (speed_km/h × k), k = 1000 / 60 / (π × diameter_m). The value is the TOTAL ratio, CVT and final reduction together. Below 'Min speed for ratio' the point is left out: the quotient explodes as the wheel stops. If the speed comes from one wheel only, it reads wrong in a corner (the inner wheel is slower).",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 16,
+        "x": 8,
+        "y": 56
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "// axle rpm = wheel speed / wheel circumference, so ratio = engine rpm / axle rpm\n// = rpm / (speed_kmh * k), with k = rpm of the axle per km/h for a wheel of ${wheel_in} in.\nk = 1000.0 / 60.0 / (3.141592653589793 * float(v: \"${wheel_in}\") * 0.0254)\nw = if int(v: v.windowPeriod) < 200000000 then 200ms else v.windowPeriod\nfrom(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r.car == \"${car}\")\n  |> filter(fn: (r) => (r._measurement == \"ENGINE_STATUS\" and r._field == \"rpm\") or (r._measurement == \"WHEEL_SPEED\" and r._field == \"speed_kmh\"))\n  |> aggregateWindow(every: w, fn: mean, createEmpty: false)\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.rpm and exists r.speed_kmh and r.speed_kmh >= float(v: \"${ratio_min_kmh}\"))\n  |> map(fn: (r) => ({_time: r._time, ratio: r.rpm / (r.speed_kmh * k)}))"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "min",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 2,
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ratio"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Engine RPM / axle RPM"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 25,
+      "type": "trend",
+      "title": "Last braking — front / rear pressure and bias",
+      "description": "The most recent braking in the last 10 minutes: the run of samples where the front OR the rear pressure is at least 'Braking threshold (bar)', ended by a gap of more than half a second. X axis: seconds since the braking began. Left axis: front and rear pressure. Right axis: front bias, front / (front + rear), in %; the legend gives its mean over the braking. Empty means no braking above the threshold in the last 10 minutes.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-baja"
+      },
+      "timeFrom": "10m",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 66
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-baja"
+          },
+          "query": "import \"array\"\n// A braking = the run of samples with front OR rear pressure >= the threshold, ended by a gap\n// of more than 500 ms. `brk` numbers the runs; the last run is the last braking.\nthr = float(v: \"${brake_min_bar}\")\nactive = from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => (r._measurement == \"BRAKE_PRESSURE\" or r._measurement == \"BRAKE_PRESSURE_REAR\") and r.car == \"${car}\")\n  |> filter(fn: (r) => r._field == \"front_bar\" or r._field == \"rear_bar\")\n  |> aggregateWindow(every: 50ms, fn: mean, createEmpty: false)\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> sort(columns: [\"_time\"])\n  |> fill(column: \"front_bar\", usePrevious: true)\n  |> fill(column: \"rear_bar\", usePrevious: true)\n  |> filter(fn: (r) => exists r.front_bar and exists r.rear_bar)\n  |> filter(fn: (r) => r.front_bar >= thr or r.rear_bar >= thr)\n  |> sort(columns: [\"_time\"])\n  |> elapsed(unit: 1ms)\n  |> map(fn: (r) => ({r with brk: if r.elapsed > 500 then 1 else 0}))\n  |> cumulativeSum(columns: [\"brk\"])\n// the sentinel row keeps findRecord from failing when there was no braking at all\nlast = union(tables: [active |> keep(columns: [\"brk\"]), array.from(rows: [{brk: 0}])])\n  |> group()\n  |> max(column: \"brk\")\n  |> findRecord(fn: (key) => true, idx: 0)\nactive\n  |> filter(fn: (r) => r.brk == last.brk)\n  |> elapsed(unit: 1ms, columnName: \"dt\")\n  |> cumulativeSum(columns: [\"dt\"])\n  |> map(fn: (r) => ({t_s: float(v: r.dt) / 1000.0, front_bar: r.front_bar, rear_bar: r.rear_bar,\n                      front_pct: 100.0 * r.front_bar / (r.front_bar + r.rear_bar)}))"
+        }
+      ],
+      "options": {
+        "xField": "t_s",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "t_s"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "displayName",
+                "value": "Time since braking began"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "front_bar"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "pressurebar"
+              },
+              {
+                "id": "displayName",
+                "value": "Front pressure"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rear_bar"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "pressurebar"
+              },
+              {
+                "id": "displayName",
+                "value": "Rear pressure"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "front_pct"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "displayName",
+                "value": "Front bias"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

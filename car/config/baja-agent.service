@@ -1,0 +1,41 @@
+[Unit]
+Description=Baja CAN telemetry agent
+After=network.target can0.service
+Wants=can0.service
+
+# NOT After=baja-modem.service and NOT After=time-sync.target, deliberately.
+# Both would delay the agent by up to a minute or three, and the agent is what
+# captures CAN frames -- those are gone forever if nothing is listening, while
+# a late link or a late clock cost nothing (the spool backfills at the original
+# timestamps, and `session: auto` carries a random suffix precisely because the
+# 3B+ has no RTC). Capture first, publish when you can.
+
+# systemd gives up on a service that restarts 5 times in 10 s and leaves it
+# dead until someone SSHes in. In the car nobody will. A crash loop that keeps
+# retrying costs a little journal; one that stops retrying costs the session.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/baja/baja_agent.py /etc/baja-agent.yaml
+Restart=always
+RestartSec=5
+
+# Log to journald, capped so a long endurance run can't fill the disk.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=baja-agent
+
+# The agent needs to read /dev/... for SocketCAN and write /data.
+ReadWritePaths=/data
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+# Give it a moment to flush the spool and publish the offline LWT.
+TimeoutStopSec=15
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,2 @@
+# Set the system clock from the RTC as soon as it appears -- see config/rtc-hctosys.sh and MANUAL Part 7.7.3.
+ACTION=="add", SUBSYSTEM=="rtc", KERNEL=="rtc0", RUN+="/usr/local/sbin/rtc-hctosys"

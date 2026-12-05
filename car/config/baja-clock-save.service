@@ -1,0 +1,7 @@
+[Unit]
+Description=Baja - save the system time to disk (no RTC)
+Documentation=file:///opt/baja/clock-save.sh
+
+[Service]
+Type=oneshot
+ExecStart=/opt/baja/clock-save.sh

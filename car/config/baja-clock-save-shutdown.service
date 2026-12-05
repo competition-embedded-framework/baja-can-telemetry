@@ -1,0 +1,11 @@
+[Unit]
+Description=Baja - save the system time to disk at a clean shutdown
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/opt/baja/clock-save.sh
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+[Unit]
+Description=Bring up CAN interface can0 (listen-only)
+BindsTo=sys-subsystem-net-devices-can0.device
+After=sys-subsystem-net-devices-can0.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+
+# listen-only: the controller does not even generate ACK bits, so this
+# module is physically incapable of disturbing the car's CAN bus.
+# restart-ms 100: auto-recover from bus-off instead of staying dead.
+ExecStart=/usr/sbin/ip link set can0 up type can bitrate 500000 listen-only on restart-ms 100
+ExecStart=/usr/sbin/ip link set can0 txqueuelen 1000
+ExecStop=/usr/sbin/ip link set can0 down
+
+[Install]
+WantedBy=multi-user.target

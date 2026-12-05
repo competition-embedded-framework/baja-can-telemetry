@@ -1,0 +1,203 @@
+# /etc/baja-agent.yaml
+# Telemetry agent configuration - Poli Baja
+
+car_id: car1
+
+# Tags every point with a run id, so a query can say "this run" instead of
+# "guess the time range".
+#   auto            <UTC timestamp>-<4 random chars>, generated at agent start
+#   <any string>    pin it by hand for a named test, e.g. enduro-run-3
+#   off             omit the tag entirely
+# The random suffix exists because this board has no RTC and gets its clock
+# from chrony over 4G: an agent that starts before the first sync stamps a
+# wrong - and therefore colliding - timestamp. See docs/MANUAL.md Part 10.2.
+session: auto
+
+can:
+  # Use vcan0 for bench testing, can0 in the car.
+  interface: can0
+  dbc: /opt/baja/baja.dbc
+
+  # Fallback publish rate for any message not listed under `rates`.
+  default_rate_hz: 10
+
+  # Per-message publish rate limit, keyed by the message NAME in the DBC.
+  # This is decimation at the source: only this many samples per second are
+  # shipped over 4G AND kept in the on-card session archive (Part 11.7). Full-rate
+  # CAN is recorded nowhere.
+  #
+  # Tune these with the dynamics subteam. Be honest about what actually
+  # needs 50 Hz - most things do not.
+  #
+  # This list matches baja.dbc v0.3 (the rear module: IDs 0-4). The bench's
+  # agent.local.yaml lists v0.2's names instead (baja_bench.dbc).
+  # A message NOT listed here publishes at default_rate_hz, so adding one to
+  # the DBC never silently drops it.
+  rates:
+    WHEEL_SPEED: 20
+    ENGINE_STATUS: 20
+    BRAKE_PRESSURE: 20
+    BRAKE_PRESSURE_REAR: 20
+    FUEL_LEVEL: 1
+
+gps:
+  # Position from the SIM7600's own GNSS receiver, published as measurement
+  # `GPS` through the SAME batcher, spool and MQTT topic as the CAN data.
+  # That is the whole design: GPS inherits store-and-forward, backfill at
+  # original timestamps and the car/session tags for free, and NOTHING on the
+  # server has to change to receive it.
+  enabled: true
+
+  # modemmanager  `mmcli --location-get` -- the module's GNSS read through the
+  #               daemon that already owns the modem for the 4G link. No port
+  #               fight with gpsd, no extra package. This is the CAR setting.
+  # fake          a synthetic figure-eight lap generated INSIDE the agent, for
+  #               proving the map indoors. See docs/MANUAL.md Part 7.3.
+  # udp           position handed in over localhost by tools/gps_forge.py,
+  #               running as a separate process alongside tools/can_forge.py.
+  #               Same purpose as `fake`, but the track comes from outside the
+  #               agent, so it can be started, stopped and re-pointed while the
+  #               agent keeps running. Part 7.3b.
+  #
+  # NEVER SHIP A CAR WITH fake OR udp. Both produce a perfectly convincing lap
+  # around Poli-USP whether or not the antenna is connected, and nothing
+  # downstream can tell. boot_check.sh checks this line for that reason.
+  source: modemmanager
+  modem: any
+  timeout_s: 8
+
+  # Only read when source is udp. Bound to the loopback on purpose: the port
+  # has no authentication, and on a tailnet 0.0.0.0 would let anything on the
+  # network write to the car's map.
+  udp:
+    host: 127.0.0.1
+    port: 5005
+    stale_s: 5
+
+  # ~1 Hz is the CEILING on this route, not a throttle: one mmcli fork per
+  # sample, and the module emits NMEA at 1 Hz by default anyway. Raising this
+  # number alone gives you more forks, not more fixes.
+  #
+  # At 60 km/h, 1 Hz is a point every 17 m. That is enough to draw the lap and
+  # to say where on the track a data spike happened; it is NOT enough to
+  # resolve a corner apex or to compare two lines through it. If the dynamics
+  # subteam needs that, Part 7.4 has what a real 5-10 Hz upgrade costs.
+  rate_hz: 1
+
+  # Lap counting from the position above, published as measurement `LAP`
+  # (docs/MANUAL.md Part 7.8). There is no track to configure: the car finds its
+  # own start/finish line as the first place it comes back to, going the same
+  # way, so a session that starts in a distant paddock still works -- lap 1 is
+  # the out-lap and the dashboard hides it by default. Leave `gate` out unless
+  # the line must be somewhere specific (then it is that line from the first
+  # crossing, and lap 1 is a full lap).
+  laps:
+    enabled: true
+    radius_m: 25             # "back at a place it was before"
+    min_loop_m: 150          # road driven before a return can count as a lap
+    min_lap_s: 30            # shortest lap accepted (also the debounce at the line)
+    heading_tol_deg: 45      # a return must be going the same way +- this
+    max_hdop: 6              # fixes worse than this are not used
+    # gate: {lat: -23.5577, lon: -46.7312, heading_deg: 90}   # heading of travel
+
+  measurement: GPS
+
+mqtt:
+  # The server is a PC on the team's Tailscale network. Use the tailnet NAME,
+  # not an IP: Tailscale IPs are stable, but the name survives a reinstall and
+  # reads better in a log. `tailscale status` on the Pi lists what it can see.
+  host: baja-server
+  port: 1883
+  username: car1
+  #
+  # THE PASSWORD IS NOT IN THIS FILE, AND MUST NOT BE PUT IN IT. This file is
+  # tracked by git and pushed to a public org, and install.sh copies it to
+  # /etc/baja-agent.yaml. A password typed here works immediately and then
+  # waits to be committed; a pushed secret is spent whatever you do to the
+  # file afterwards.
+  #
+  # On the Pi, once (read the value on the PC first -- in Git Bash, from the
+  # repo root: grep '^MQTT_CAR1_PASSWORD=' server/pc/.env | cut -d= -f2-):
+  #     read -rsp 'paste it: ' PW && printf '%s' "$PW" | sudo tee /etc/baja-agent.secret >/dev/null
+  #     sudo chown root:$(id -gn) /etc/baja-agent.secret
+  #     sudo chmod 640 /etc/baja-agent.secret && unset PW
+  #
+  # 640 and not 600: baja-agent.service runs as ROOT, but on the bench you run
+  # the agent as yourself, and a 600 root-owned file fails only in that second
+  # case. Do not reach for sudo instead -- a bench agent under sudo writes a
+  # root-owned spool the packaged one then cannot use.
+  #
+  # If this file is missing or empty the agent does NOT stop. It says so in
+  # the journal, connects with no password, is refused, and SPOOLS -- design
+  # rule 2. A credentials mistake costs the link, never the session's data.
+  password_file: /etc/baja-agent.secret
+  # Alternatives: `password_env: MQTT_CAR1_PASSWORD`, or a literal `password:`.
+  # NO ca_cert, and that is deliberate, not an omission. Tailscale is
+  # WireGuard: the link is already authenticated and encrypted, and the broker
+  # is not reachable from the internet at all. Adding a private CA on top would
+  # mean shipping ca.crt to every car and re-issuing it whenever the server
+  # machine changes, to encrypt what is already encrypted. The username and
+  # password below still matter -- they decide what this car may publish (see
+  # server/mosquitto/acl), which is a different question from who can reach
+  # the port.
+  #
+  # If you ever put the broker on the public internet instead, put the
+  # ca_cert line back and move the port to 8883. Nothing else changes.
+  topic_prefix: baja
+
+batch:
+  # Publish every 200 ms (5 Hz) or every 500 points, whichever comes first.
+  # Do NOT lower this to per-frame - TLS + MQTT overhead would dominate.
+  interval_s: 0.2
+  max_points: 500
+  # In-memory queue between reader and batcher. If this fills, the reader
+  # drops samples and counts them in health.queue_dropped.
+  queue_size: 20000
+
+spool:
+  # On-disk store-and-forward. Must be on the writable /data partition,
+  # NOT on the read-only overlay root.
+  dir: /data/spool
+  #
+  # SIZE THIS FOR THE LONGEST TIME THE SERVER MIGHT BE OFF.
+  #
+  # The server is a PC, not a cloud instance, so it is routinely unavailable --
+  # that is the expected case here, not a failure. Measured on the bench the
+  # agent produces ~13.5 KiB/s of gzipped line protocol, so:
+  #
+  #     512 MB  ~= 10 hours of continuous running   (one long test day)
+  #     1 GB    ~= 20 hours                          (a weekend, server at home)
+  #
+  # When it fills, the OLDEST batches are dropped first -- you lose the start of
+  # the session, not the end. Raise this if the card has room; on a 32 GB card
+  # with /data on its own partition, 2 GB costs nothing and removes the worry.
+  max_bytes: 1073741824         # 1 GB; oldest batches are dropped first
+
+archive:
+  # A copy of EVERYTHING the agent publishes, kept on the SD card for the whole
+  # session -- the backup of what the server received, whether the link was up or
+  # not. The spool above is only the retry queue: it deletes a batch the moment it
+  # is sent. MANUAL Part 11.7.
+  #
+  # One directory per session (= one agent run): manifest.json, closed segments
+  # as seg-NNNNNN.lp.gz, and the segment being written as plain text so a power
+  # cut costs at most the last `fsync_s` seconds. The content is InfluxDB line
+  # protocol exactly as published, so `tools/session_export.py` turns a session
+  # into one file that `influx write` loads. It is the DECIMATED stream, not
+  # full-rate CAN.
+  #
+  # On by default. This block is optional: leave it out and you get these values.
+  enabled: true
+  dir: /data/sessions           # the writable /data partition, like the spool
+  segment_s: 600                # seal and gzip a segment every 10 minutes ...
+  segment_max_bytes: 33554432   # ... or at 32 MB, whichever comes first
+  #
+  # A cap on the whole archive, so a full card never costs you the live session.
+  # When it is passed, or /data drops below min_free_mb, the OLDEST closed
+  # segments of OTHER sessions are deleted first. The live session is never touched.
+  max_bytes: 4294967296         # 4 GB
+  min_free_mb: 500
+  fsync_s: 5                    # how much a power cut can cost, besides one torn line
+  compress: true                # gzip sealed segments (~5x smaller)
+
+health_interval_s: 10

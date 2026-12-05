@@ -1,0 +1,35 @@
+# vcan0.service — recreate the virtual CAN interface at boot.
+#
+#   sudo cp car/config/vcan0.service /etc/systemd/system/
+#   sudo systemctl enable --now vcan0
+#
+# WHY THIS EXISTS
+# ---------------
+# `ip link add dev vcan0 type vcan` does not survive a reboot, so every bench
+# session started with three commands nobody remembers until can_forge.py fails
+# with "[Errno 19] No such device". This is not needed in the car -- can0 is a
+# real interface with its own unit -- but the bench is where the development
+# happens, and a Pi that comes back from a reboot ready to forge is worth the
+# ten lines.
+#
+# Harmless to leave enabled on a car Pi: vcan0 costs nothing and nothing
+# publishes from it unless the agent is pointed at it.
+
+[Unit]
+Description=Virtual CAN interface vcan0 (bench forging)
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/sbin/modprobe vcan
+ExecStart=/usr/sbin/ip link add dev vcan0 type vcan
+ExecStart=/usr/sbin/ip link set up vcan0
+ExecStop=/usr/sbin/ip link set down vcan0
+ExecStop=/usr/sbin/ip link delete vcan0
+# Already exists (a manual `ip link add` earlier in the session) is not a failure.
+SuccessExitStatus=0 2
+
+[Install]
+WantedBy=multi-user.target

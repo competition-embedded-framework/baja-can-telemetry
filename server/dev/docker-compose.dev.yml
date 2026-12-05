@@ -1,0 +1,78 @@
+# Poli Baja - LOCAL DEV stack. Run this on the Pi (or any Docker host) to prove
+# the whole pipeline with forged CAN data, before Oracle exists.
+#
+#   Mosquitto :1883  plaintext MQTT      <- the agent publishes here
+#   Telegraf         MQTT -> InfluxDB (line protocol, no glue code)
+#   InfluxDB  :8086  time-series storage
+#   Grafana   :3000  dashboards          <- open http://<pi-ip>:3000
+#
+# Deliberately NO Caddy, NO TLS, NO domain, NO MediaMTX, NO Oracle. The point
+# is one command to a working dashboard. The InfluxDB/Telegraf/Grafana here are
+# the SAME images and config shape you'll later run on the server, so proving
+# this de-risks that.
+#
+# Secrets below are dev-only and hardcoded on purpose. Do NOT reuse them in
+# production or expose these ports to the internet.
+#
+#   docker compose -f docker-compose.dev.yml up -d
+#   docker compose -f docker-compose.dev.yml logs -f telegraf
+#   docker compose -f docker-compose.dev.yml down          # keep data
+#   docker compose -f docker-compose.dev.yml down -v       # wipe data
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto.dev.conf:/mosquitto/config/mosquitto.conf:ro
+
+  influxdb:
+    image: influxdb:2.7
+    restart: unless-stopped
+    ports:
+      - "8086:8086"          # exposed so subteams can query from pandas on the LAN
+    volumes:
+      - influx_data:/var/lib/influxdb2
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: admin
+      DOCKER_INFLUXDB_INIT_PASSWORD: baja-admin-dev
+      DOCKER_INFLUXDB_INIT_ORG: polibaja
+      DOCKER_INFLUXDB_INIT_BUCKET: telemetry
+      DOCKER_INFLUXDB_INIT_RETENTION: 30d
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: baja-dev-token-change-me
+
+  telegraf:
+    image: telegraf:1.30
+    restart: unless-stopped
+    volumes:
+      - ./telegraf.dev.conf:/etc/telegraf/telegraf.conf:ro
+    depends_on: [influxdb, mosquitto]
+
+  grafana:
+    image: grafana/grafana-oss:11.1.0
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      # Shared with server/pc/ so this repo holds ONE dashboard definition.
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: baja
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Let the paddock tablet open the dashboard without logging in.
+      # Dev convenience only.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      # The shared datasource reads this; the dev stack's admin token is
+      # hardcoded above, so hand it the same value.
+      GRAFANA_INFLUX_TOKEN: baja-dev-token-change-me
+    depends_on: [influxdb]
+
+volumes:
+  influx_data:
+  grafana_data:

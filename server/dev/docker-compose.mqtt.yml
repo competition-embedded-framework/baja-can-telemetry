@@ -1,0 +1,35 @@
+# Poli Baja - BROKER ONLY. The whole local dev stack, now that the bench
+# dashboard reads MQTT directly.
+#
+#   Mosquitto :1883  plaintext MQTT   <- the agent publishes here,
+#                                        dashboard/app.py subscribes here
+#
+# That is the entire server side of the forging bench. No Telegraf, no
+# InfluxDB, no Grafana: dashboard/app.py parses the line protocol itself and
+# keeps its own rolling window, so the three containers that existed only to
+# store and draw data are gone. What we gave up with them is written down at
+# the top of dashboard/app.py - no query engine, no history beyond the CSVs,
+# one buffer per browser tab. Fine for a bench, not fine for race weekend.
+#
+# `docker-compose.dev.yml` (the four-container Influx/Grafana version) is kept
+# alongside this file on purpose. The agent publishes byte-identical payloads
+# to both, so you can bring the full stack up any time you need to query
+# history or check that the Telegraf parsing still works before Oracle.
+#
+# Secrets: none. This broker is anonymous and plaintext by design - see
+# mosquitto.dev.conf. NEVER expose port 1883 to the internet.
+#
+#   docker compose -f docker-compose.mqtt.yml up -d
+#   docker compose -f docker-compose.mqtt.yml logs -f
+#   docker compose -f docker-compose.mqtt.yml down
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      # 0.0.0.0 on purpose: the Pi connects to this from across the LAN.
+      # Windows will ask for a firewall exception the first time.
+      - "1883:1883"
+    volumes:
+      - ./mosquitto.dev.conf:/mosquitto/config/mosquitto.conf:ro

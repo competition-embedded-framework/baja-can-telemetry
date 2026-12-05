@@ -1,0 +1,25 @@
+# Production Influx datasource.
+#
+# The token comes from the environment, NOT from this file, because this file
+# is committed and .env is not. The compose file passes GRAFANA_INFLUX_TOKEN.
+#
+# On a fresh instance that variable falls back to the ADMIN token, which is the
+# only one that exists before influx/provision.sh has run. That token can
+# delete every bucket you own, so it must not stay here: provision.sh mints a
+# read-only `baja-grafana` token, and §5.6 of the database guide tells you to
+# put it in .env and `docker compose restart grafana`. Do that before the URL
+# is shared with anyone.
+apiVersion: 1
+datasources:
+  - name: InfluxDB
+    type: influxdb
+    uid: influxdb-baja
+    access: proxy
+    url: http://influxdb:8086
+    isDefault: true
+    jsonData:
+      version: Flux
+      organization: polibaja
+      defaultBucket: telemetry
+    secureJsonData:
+      token: ${GRAFANA_INFLUX_TOKEN}

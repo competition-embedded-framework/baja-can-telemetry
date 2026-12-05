@@ -1,0 +1,148 @@
+# Poli Baja telemetry server — PC + Tailscale.
+#
+#   Mosquitto :1883  MQTT           <- the car publishes here, over the tailnet
+#             :8083  MQTT over WebSocket, for browsers and the Streamlit app
+#   Telegraf         MQTT -> InfluxDB (line protocol, no glue code)
+#   InfluxDB  :8086  time-series storage
+#   Grafana   :3000  dashboards
+#   MediaMTX  :8890/udp  SRT in    <- the car's camera, over the tailnet
+#             :8889      WHEP page <- the Grafana "Camera" panel embeds this
+#             :8189/udp  WebRTC media (+ tcp fallback)
+#             :8888      HLS fallback player
+#   (video: docs/MANUAL.md Part 14)
+#
+# WHY THERE IS NO TLS HERE
+# ------------------------
+# The car reaches this machine over Tailscale, which is WireGuard: every packet
+# is already authenticated and encrypted end to end, and the broker is not
+# reachable from the internet at all because there is no port forward and no
+# public IP. Adding a private CA on top would mean generating certs, shipping
+# ca.crt to every car, and re-issuing them whenever the machine changes — for
+# encryption the tailnet has already provided.
+#
+# What is NOT dropped: Mosquitto still requires a username and password and
+# still enforces ../mosquitto/acl, so a car can only write its own topics and
+# the shared `pit` account can only read. Tailscale controls WHICH MACHINES can
+# reach the port; the ACL controls WHAT EACH ACCOUNT MAY DO once they are here.
+# Those are different jobs and you want both.
+#
+#   cp .env.example .env && $EDITOR .env
+#   ./setup.sh                                  # MQTT users
+#   docker compose -f docker-compose.pc.yml up -d
+#   ../influx/provision.sh --pc                 # buckets, downsampling, tokens
+#
+# THIS MACHINE IS NOT ALWAYS ON, AND THAT IS FINE.
+# The agent spools to disk whenever the broker is unreachable and replays at
+# the ORIGINAL timestamps when it returns (design rule 2). A test day with the
+# PC switched off is recorded in full and backfills when you get home.
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      # ${BIND_HOST} (default: every interface) pins ALL the published ports of
+      # this file to one address -- put the Tailscale IP there and nothing is
+      # reachable from the LAN or Wi-Fi. ${MQTT_BIND} still overrides it for
+      # the broker alone. See .env.example, "Who can reach this PC".
+      - "${MQTT_BIND:-${BIND_HOST:-0.0.0.0}}:1883:1883"
+      - "${MQTT_BIND:-${BIND_HOST:-0.0.0.0}}:8083:8083"
+    volumes:
+      - ./mosquitto.pc.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./passwd:/mosquitto/config/passwd:ro
+      - ../mosquitto/acl:/mosquitto/config/acl:ro
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+
+  influxdb:
+    image: influxdb:2.7
+    restart: unless-stopped
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:8086:8086"   # so subteams can query from pandas on the tailnet
+    volumes:
+      - influx_data:/var/lib/influxdb2
+      - influx_config:/etc/influxdb2
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUX_USER}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_PASSWORD:?is empty - fill server/pc/.env, then rerun ./setup.sh}
+      DOCKER_INFLUXDB_INIT_ORG: polibaja
+      DOCKER_INFLUXDB_INIT_BUCKET: telemetry
+      DOCKER_INFLUXDB_INIT_RETENTION: 30d
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN:?is empty - fill server/pc/.env, then rerun ./setup.sh}
+
+  telegraf:
+    image: telegraf:1.30
+    restart: unless-stopped
+    volumes:
+      - ./telegraf.pc.conf:/etc/telegraf/telegraf.conf:ro
+    environment:
+      INFLUX_TOKEN: ${INFLUX_TOKEN:?is empty - fill server/pc/.env, then rerun ./setup.sh}
+      MQTT_USER: telegraf
+      MQTT_PASSWORD: ${MQTT_TELEGRAF_PASSWORD:?is empty - fill server/pc/.env, then rerun ./setup.sh}
+    depends_on: [influxdb, mosquitto]
+
+  grafana:
+    image: grafana/grafana-oss:11.1.0
+    restart: unless-stopped
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      # Shared with the (unused) Oracle stack so there is ONE dashboard
+      # definition in this repo, not three.
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?is empty - fill server/pc/.env, then rerun ./setup.sh}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # The tailnet is the access control here, so skipping the login screen on
+      # the paddock tablet costs little. Turn it off if the machine also sits on
+      # a shared LAN at competition.
+      GF_AUTH_ANONYMOUS_ENABLED: "${GRAFANA_ANONYMOUS:-false}"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      # The "Camera" panel is a text panel whose <script> keeps ONE WebRTC
+      # iframe alive across the dashboard's 1 s refresh (read the panel's
+      # description before touching it). Grafana strips <script> unless this is
+      # on. It lets any dashboard EDITOR put script in a text panel -- editors
+      # here are admins, and anonymous viewers stay Viewer.
+      GF_PANELS_DISABLE_SANITIZE_HTML: "true"
+      # Grafana caps a provisioned dashboard's refresh at 5 s by default, which
+      # silently turned Baja - Live's "1s" into 5 s. The "Sem dados há" counter
+      # (REQ-022, TST-407) needs 1 s to resolve a 6 s outage bound. Part 9.8.
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 1s
+      GRAFANA_INFLUX_TOKEN: ${GRAFANA_INFLUX_TOKEN:-${INFLUX_TOKEN:?is empty - fill server/pc/.env, then rerun ./setup.sh}}
+    depends_on: [influxdb]
+
+  # The car's camera. SRT in, WebRTC/HLS out. Config and its reasoning:
+  # mediamtx.pc.yml. It is independent of the telemetry chain on purpose -- if
+  # it will not start, MQTT, InfluxDB and Grafana are unaffected (rule 4).
+  mediamtx:
+    # Pinned: two keys in this config were renamed between releases and the old
+    # spellings fail SILENTLY. Read mediamtx.pc.yml's header before bumping.
+    image: bluenviron/mediamtx:1.21.1
+    restart: unless-stopped
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:8890:8890/udp"   # SRT from the car
+      - "${BIND_HOST:-0.0.0.0}:8889:8889"       # WHEP signalling + the player page the panel embeds
+      - "${BIND_HOST:-0.0.0.0}:8189:8189/udp"   # WebRTC media -- without it: connects, then black
+      - "${BIND_HOST:-0.0.0.0}:8189:8189/tcp"   # WebRTC media, TCP fallback
+      - "${BIND_HOST:-0.0.0.0}:8888:8888"       # HLS fallback player
+    volumes:
+      - ./mediamtx.pc.yml:/mediamtx.yml:ro
+      - mediamtx_rec:/recordings
+    environment:
+      # The addresses browsers are told to send WebRTC media to (ICE host
+      # candidates). 127.0.0.1 for a browser on this PC; TAILSCALE_IP for any
+      # other machine on the tailnet. Empty TAILSCALE_IP falls back to
+      # localhost-only viewing -- setup.sh fills it in. Why this matters:
+      # mediamtx.pc.yml, "WHY BLACK VIDEO".
+      MTX_WEBRTCADDITIONALHOSTS: "127.0.0.1,${TAILSCALE_IP:-127.0.0.1}"
+
+volumes:
+  mediamtx_rec:
+  mosquitto_data:
+  mosquitto_log:
+  influx_data:
+  influx_config:
+  grafana_data:

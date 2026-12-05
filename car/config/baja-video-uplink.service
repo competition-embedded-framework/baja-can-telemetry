@@ -1,0 +1,37 @@
+[Unit]
+Description=Baja camera - SRT uplink to MediaMTX on baja-server
+Documentation=file:///opt/baja/baja-video.sh
+# Reads the recorder's loopback feed; pulls the recorder up with it.
+Wants=baja-video.service
+After=baja-video.service tailscaled.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/baja-video.env
+# Priority shaping on the tailnet interface: telemetry first, video starves
+# (design rule 4). `+` = runs as full root (tc needs CAP_NET_ADMIN); `-` = a
+# failure here must not stop the picture. Re-applied on every (re)start, which
+# also covers tailscaled recreating tailscale0 underneath it.
+ExecStartPre=-+/opt/baja/baja-tc.sh
+ExecStart=/opt/baja/baja-video.sh uplink
+# Take the ceiling off again when video stops, so it never caps a backfill.
+ExecStopPost=-+/opt/baja/baja-tc.sh --clear
+# No link, no server, server restarted: ffmpeg exits and we try again. SRT
+# connects in well under a second once the path is back.
+Restart=always
+RestartSec=5
+
+Nice=5
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=baja-video-uplink
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

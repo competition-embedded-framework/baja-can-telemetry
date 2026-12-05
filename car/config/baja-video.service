@@ -1,0 +1,39 @@
+[Unit]
+Description=Baja camera - H.264 local .ts recording (+ loopback feed for the uplink)
+Documentation=file:///opt/baja/baja-video.sh
+# Local recording needs nothing from the network -- it must start with no link
+# at all (design rule 2). The uplink is a separate unit so that a dead link
+# (or a dead server) can never stop the recording: with one ffmpeg feeding both,
+# a refused SRT connection ended the process and the local file with it.
+After=local-fs.target
+# Same reasoning as baja-agent.service: nobody will SSH in at the track to
+# reset a start-rate limit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/baja-video.env
+ExecStart=/opt/baja/baja-video.sh record
+Restart=always
+RestartSec=10
+
+# Design rule 4 on the CPU and the SD card: the CAN agent comes first.
+# (The H.264 encoder is the VideoCore's, so the ARM cost is small -- rpicam-vid
+# moving buffers and ffmpeg copying bytes.)
+Nice=10
+CPUWeight=20
+IOWeight=20
+
+ReadWritePaths=/data
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=baja-video
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

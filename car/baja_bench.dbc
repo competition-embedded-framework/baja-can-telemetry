@@ -1,0 +1,64 @@
+VERSION "polibaja-v0.2-real-sensor-set"
+
+NS_ :
+	NS_DESC_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+	BA_DEF_DEF_
+	SIG_VALTYPE_
+
+BS_:
+
+BU_: TELEMETRY POWERTRAIN CHASSIS SENSORS
+
+BO_ 256 ENGINE_STATUS: 3 POWERTRAIN
+ SG_ rpm : 0|16@1+ (1,0) [0|8000] "rpm" TELEMETRY
+ SG_ fuel_pct : 16|8@1+ (0.5,0) [0|100] "%" TELEMETRY
+
+BO_ 257 WHEEL_SPEED: 2 CHASSIS
+ SG_ speed_kmh : 0|16@1+ (0.01,0) [0|150] "km/h" TELEMETRY
+
+BO_ 259 IMU_ACCEL: 6 SENSORS
+ SG_ accel_x : 0|16@1- (0.001,0) [-16|16] "g" TELEMETRY
+ SG_ accel_y : 16|16@1- (0.001,0) [-16|16] "g" TELEMETRY
+ SG_ accel_z : 32|16@1- (0.001,0) [-16|16] "g" TELEMETRY
+
+BO_ 262 IMU_GYRO: 6 SENSORS
+ SG_ gyro_x : 0|16@1- (0.01,0) [-300|300] "deg/s" TELEMETRY
+ SG_ gyro_y : 16|16@1- (0.01,0) [-300|300] "deg/s" TELEMETRY
+ SG_ gyro_z : 32|16@1- (0.01,0) [-300|300] "deg/s" TELEMETRY
+
+BO_ 260 BRAKE_PRESSURE: 4 CHASSIS
+ SG_ front_bar : 0|16@1+ (0.1,0) [0|150] "bar" TELEMETRY
+ SG_ rear_bar : 16|16@1+ (0.1,0) [0|150] "bar" TELEMETRY
+
+BO_ 273 BATTERY: 2 POWERTRAIN
+ SG_ voltage_v : 0|16@1+ (0.01,0) [0|20] "V" TELEMETRY
+
+BO_ 274 DIAGNOSTICS: 8 TELEMETRY
+ SG_ fault_flags : 0|32@1+ (1,0) [0|4294967295] "" TELEMETRY
+ SG_ ecu_uptime_s : 32|32@1+ (1,0) [0|4294967295] "s" TELEMETRY
+
+CM_ "BENCH COPY of the v0.2 file (IDs 256-274): what the STM32 bench nodes, can_forge.py
+and the firmware self-check speak. The CAR's file is baja.dbc (v0.3, IDs 0-4).
+v0.2 (2026-09-08) - trimmed from the v0.1 example file to the sensors the
+car actually carries: rpm, fuel level, one wheel speed, front and rear brake
+pressure, 3-axis acceleration, 3-axis angular rate, battery level.
+RETIRED IDS, DO NOT REUSE - old logs still decode against v0.1:
+  258 SUSPENSION_TRAVEL   dropped, no travel pots on the car
+  261 STEERING            dropped, no steering angle sensor
+  272 TEMPERATURES        dropped, no oil/CVT/brake thermocouples
+ALSO DROPPED: ENGINE_STATUS.cht_c and .throttle_pct (no sensors), and
+BATTERY.current_a (voltage only - there is no shunt).
+Position does NOT ride on CAN. It comes from the SIM7600 GNSS through the
+agent's own gps thread; see docs/MANUAL.md Part 7.";
+CM_ BO_ 256 "Engine state at 20 Hz - crank speed and tank level";
+CM_ BO_ 257 "Single instrumented wheel. speed_kmh is deliberately not named
+for a corner: if the sensor moves, nothing downstream has to be renamed.";
+CM_ BO_ 259 "Linear acceleration, vehicle axes: x forward, y right, z up";
+CM_ BO_ 262 "Angular rate, same axes: x roll, y pitch, z yaw";
+CM_ SG_ 256 rpm "Crankshaft speed";
+CM_ SG_ 256 fuel_pct "Tank level, 0-100%";
+CM_ SG_ 273 voltage_v "Battery terminal voltage - the 'battery level' channel";

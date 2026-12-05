@@ -1,0 +1,110 @@
+# MediaMTX on the PC server -- the car's camera, for the Grafana "Camera" panel.
+#
+#   car (Pi 3B+)  rpicam-vid -> ffmpeg -> SRT :8890/udp ──tailnet──► this container
+#   browser       Grafana panel <iframe> ──► WHEP page :8889 ──► WebRTC media :8189/udp
+#
+# Written for MediaMTX 1.21 (the image tag is pinned in docker-compose.pc.yml).
+# Adapted from _old/server/mediamtx/mediamtx.yml, which was written for the
+# Oracle box behind Caddy. What changed, and why -- do not "restore" any of it:
+#
+#   webrtcAllowOrigin (string)  -> webrtcAllowOrigins (list). The old key is
+#       silently ignored by current MediaMTX -- a deprecation line in the log and
+#       nothing else. Found on the bench prototype.
+#   recordPath /recordings/car1/... -> /recordings/%path/... . Current MediaMTX
+#       refuses to start without %path in recordPath.
+#   Caddy / webrtcEncryption / webrtcTrustedProxies -> gone. No TLS, same
+#       reasoning as the broker: Tailscale is WireGuard (docker-compose.pc.yml).
+#   webrtcAdditionalHosts: YOUR_PUBLIC_IP -> 127.0.0.1 + this PC's Tailscale IP,
+#       injected from .env by docker-compose.pc.yml (MTX_WEBRTCADDITIONALHOSTS).
+#       There is no public IP any more. See "WHY BLACK VIDEO" below.
+#   The car's SRT password -> gone, see "AUTH" below.
+
+logLevel: info
+
+# ---- protocols -------------------------------------------------------------
+# Only what this project uses. Every open listener is one more thing to explain.
+rtsp: false
+rtmp: false
+moq: false
+api: false
+metrics: false
+playback: false
+
+# Fallback player for a device whose browser will not do WebRTC:
+#   http://baja-server:8888/car1/
+# Muxed on demand, so it costs nothing until someone opens it. Adds 2-6 s delay.
+hls: true
+hlsAddress: :8888
+hlsAllowOrigins: ["*"]
+
+# ---- SRT in (the car publishes) -------------------------------------------
+# SRT rather than WHIP: the car is behind carrier NAT and on a lossy radio, and
+# SRT's retransmission buffer (the car's SRT_LATENCY) is built for exactly that.
+srt: true
+srtAddress: :8890
+
+# ---- WebRTC out (browsers read) -------------------------------------------
+webrtc: true
+webrtcAddress: :8889
+webrtcEncryption: false
+# Grafana (:3000) embeds the player page (:8889) -- a different origin.
+webrtcAllowOrigins: ["*"]
+
+# WHY BLACK VIDEO
+# The signalling (HTTP :8889) always works; the MEDIA goes to whatever address
+# this server advertises as an ICE candidate, on :8189. Inside Docker Desktop
+# the container's own interface addresses (172.x) are unreachable from Windows
+# and from the tailnet, so advertising them only costs the browser time.
+# Instead we advertise, from docker-compose.pc.yml:
+#   127.0.0.1        a browser ON this PC (http://localhost:3000)
+#   TAILSCALE_IP     a browser anywhere on the tailnet (http://baja-server:3000)
+# If the panel connects and then shows a black frame forever, this list -- or
+# UDP 8189 being blocked -- is the cause, every time.
+webrtcLocalUDPAddress: :8189
+# TCP fallback on the same port, for a viewer whose network drops UDP.
+webrtcLocalTCPAddress: :8189
+webrtcIPsFromInterfaces: false
+webrtcAdditionalHosts: [127.0.0.1]   # overridden from .env -- see compose file
+
+# ---- AUTH -------------------------------------------------------------------
+# No passwords, deliberately -- and this is NOT the same trade as the broker.
+# Tailscale decides which machines reach these ports at all. Inside the tailnet,
+# a password on SRT would stop exactly one thing: a team laptop publishing a
+# picture to car1. That is not a threat worth a second secret on the car. (The
+# broker is different: a stray publisher there writes invented numbers into the
+# database, forever.)
+#
+# What IS restricted: publishing only to car paths (car1, car2, ...), so a typo
+# cannot create a path nobody watches. Note that the `ips:` filter is useless
+# here -- Docker Desktop rewrites every source address to its own gateway.
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: publish
+        path: ~^car[0-9]+$
+      - action: read
+        path:
+
+# ---- paths ------------------------------------------------------------------
+pathDefaults:
+  # Server-side copy of every stream that arrives, as a backup to the car's own
+  # .ts recording (design rule 2: the car's disk is the source of truth; this
+  # copy is what survives if the SD card does not).
+  # fMP4 is fine HERE: the PC does not lose power mid-run. The car records .ts
+  # (design rule 5) because it does.
+  # Only what reached the server over 4G is here -- gaps where the link dropped.
+  # Pull it out with:  docker compose -f docker-compose.pc.yml cp mediamtx:/recordings ./recordings
+  record: true
+  recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f
+  recordFormat: fmp4
+  recordSegmentDuration: 10m
+  # 7 days x ~360 MB/h of live time. Raise it if the PC's disk allows.
+  recordDeleteAfter: 168h
+
+paths:
+  # car1, car2, ... -- one path per car, named like the MQTT account and the
+  # `car` tag, so the Grafana ${car} variable picks the right camera too.
+  "~^car[0-9]+$": {}
