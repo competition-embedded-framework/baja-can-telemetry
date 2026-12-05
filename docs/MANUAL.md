@@ -124,7 +124,7 @@ data recorded while the server is off.
 | LTE main + diversity antennas, GNSS antenna | u.FL/IPEX pigtails to SMA bulkhead, mounted on the roll cage. |
 | Automotive DC-DC buck | **5 V @ 4 A minimum**, wide input 6–36 V. Pololu D24V50F5 / TPS54560 class. **Not** an LM2596 breakout — no transient protection, browns out on crank. |
 | Inline fuse | 3 A blade, as close to the battery as possible. |
-| Low-voltage disconnect (LVD) | **Fit it.** A 12 V relay module with two trimpots, set to **cut below 8.5 V and reconnect above 9.5 V**, between the fuse and the buck. Without it the bench module ran down to 2.2 V, drew a 0.8 A peak at 3.9 V, and on the slow climb back the Pi powered up at 2.9 V and **hung** until a manual power cycle. With it (bench, 2026-12-04, logged at 1 sample/s): cut at 8.70–8.84 V under load, the module draws nothing below, no reconnect at 9.0 V, automatic clean reboot at 9.20–9.48 V. Under load both points sit ~0.2–0.3 V above the no-load setting (lead and meter drop). The disconnect itself draws ~36 mA with the relay closed and ≤ 4.5 mA with it open. Its open relay also blocked **−14 V for 60 s** (3 µA). Section 3.2. |
+| Low-voltage disconnect (LVD) | **Fit it.** A 12 V relay module with two trimpots — the one tested is the **YX-X801** battery under-voltage protector (SRD-12VDC-SL-C relay, 10 A contacts; VR1 sets the cut-off, VR2 the reconnect; ~R$ 30) — set to **cut below 8.5 V and reconnect above 9.5 V**, between the fuse and the buck. Without it the bench module ran down to 2.2 V, drew a 0.8 A peak at 3.9 V, and on the slow climb back the Pi powered up at 2.9 V and **hung** until a manual power cycle. With it (bench, 2026-12-04, logged at 1 sample/s): cut at 8.70–8.84 V under load, the module draws nothing below, no reconnect at 9.0 V, automatic clean reboot at 9.20–9.48 V. Under load both points sit ~0.2–0.3 V above the no-load setting (lead and meter drop). The disconnect itself draws ~36 mA with the relay closed and ≤ 4.5 mA with it open. Its open relay also blocked **−14 V for 60 s** (3 µA). Section 3.2. |
 | TVS diode | SMBJ26A or similar across the 12 V input. |
 | Reverse-polarity protection | P-channel MOSFET (e.g. IRF4905) in the high side. |
 | Bulk capacitance | 1000 µF on the 5 V rail, **plus 470 µF + 100 nF at the modem's own 5 V input**. |
@@ -198,7 +198,7 @@ cause:
      └──────────────────┘
 ```
 
-**The low-voltage disconnect is there for slow ramps, not for cranking.** A weak battery that sags and recovers slowly used to bring the Pi up at a voltage too low to boot, where it hung with the green LED on until someone cycled the power. The relay keeps the module off until the input is back above 9.5 V, so every start is a clean one; the 1 V gap stops it from chattering on the threshold. Set it on the bench supply before fitting: lower the voltage in 0.1 V steps until the output opens, raise it until it closes, adjust, repeat. When measuring the module's current, use the meter's **A** jack, never mA: the mA shunt drops enough voltage on the boot peak (~1.9 A) to trip the relay, and the module cycles on and off.
+**The low-voltage disconnect is there for slow ramps, not for cranking.** A weak battery that sags and recovers slowly used to bring the Pi up at a voltage too low to boot, where it hung with the green LED on until someone cycled the power. The relay keeps the module off until the input is back above 9.5 V, so every start is a clean one; the 1 V gap stops it from chattering on the threshold. Set it on the bench supply before fitting: lower the voltage in 0.1 V steps until the output opens, raise it until it closes, adjust, repeat. On the YX-X801, **VR1** is the cut-off and **VR2** the reconnect; the load goes on the `OUT` terminals, and the board's optional `ON-SW` header and buzzer pads are left unused. It is sold for 10–15 V, but the bench module above was set and tested at 8.45 / 9.5 V with no problem — check yours on the supply before trusting the setting. When measuring the module's current, use the meter's **A** jack, never mA: the mA shunt drops enough voltage on the boot peak (~1.9 A) to trip the relay, and the module cycles on and off.
 
 **The 470 µF + 100 nF pair goes at the modem's own 5 V input, not at the buck output.** That is
 what absorbs the transmit bursts. Without it you get random modem resets.
@@ -2432,7 +2432,7 @@ is *not* archived twice. A **segment** is sealed (fsynced, gzipped) every `segme
 at 32 MB, whichever comes first, and a new one is opened.
 
 **Surviving a power cut.** The open segment is plain text on purpose: whatever reached the card is
-readable, and a cut costs the last `fsync_s` = 5 seconds plus at most one torn line, which
+readable, and a cut costs the last `fsync_s` = 1 second plus at most one torn line, which
 `session_export.py` drops and counts. Sealed segments are written to a temp file and renamed, so
 they are either complete or absent. `manifest.json` says `clean_shutdown: false` from the first second
 and flips to `true` only on an orderly stop, so a session that was cut short says so. On the next
@@ -2465,7 +2465,7 @@ these are the values. An existing Pi needs only the new `baja_agent.py` (`sudo b
 | `segment_s`, `segment_max_bytes` | `600`, 32 MB | when a segment is sealed |
 | `max_bytes` | 4 GB | cap on the whole archive |
 | `min_free_mb` | `500` | and the free space `/data` must keep |
-| `fsync_s` | `5` | the most a power cut costs, besides one torn line |
+| `fsync_s` | `1` | the most a power cut costs, besides one torn line. Was 5 until December 2026; three cuts with 1 cost 0.19–0.3 s ([VALIDATION TST-308](VALIDATION.md#tst-308--power-cut-without-shutdown)) |
 | `compress` | `true` | gzip sealed segments (`compress_level` 5) |
 | `queue_size` | `5000` | batches buffered between the agent and the writer thread |
 
@@ -2532,7 +2532,8 @@ data older than that needs `server/influx/backfill.sh --pc <range>` afterwards (
   segment and wrote `recovered_after_unclean_stop: true`; `clean_shutdown` stayed `false`; `verify` said
   `OK` with the two expected warnings and **no malformed or torn line**. The card ended at 18:07:47.7
   and the server's own copy at 18:07:51.9: **the cut cost 4.2 s** of the tail (~70–92 points a channel
-  of ~12 600–16 600), inside the `fsync_s` = 5 s it is designed to. **Up to the card's last point, the
+  of ~12 600–16 600), inside the `fsync_s` = 5 s it was then set to (the default is now 1 s; see
+  [VALIDATION TST-308](VALIDATION.md#tst-308--power-cut-without-shutdown)). **Up to the card's last point, the
   card and the server agreed exactly in all eight measurements (difference 0)** — no gap in the middle.
   The new session started on the next boot and `boot_check.sh`'s archive stage was `ok`. One cut is one
   sample: this one happened to land between two writes, so no torn line was produced; that case is

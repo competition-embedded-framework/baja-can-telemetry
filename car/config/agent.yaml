@@ -197,7 +197,7 @@ archive:
   # segments of OTHER sessions are deleted first. The live session is never touched.
   max_bytes: 4294967296         # 4 GB
   min_free_mb: 500
-  fsync_s: 5                    # how much a power cut can cost, besides one torn line
+  fsync_s: 1                    # how much a power cut can cost, besides one torn line (TST-308: 0.19-0.3 s)
   compress: true                # gzip sealed segments (~5x smaller)
 
 health_interval_s: 10

@@ -13,6 +13,7 @@ both boards; a PA0–GND jumper makes a board node B.
 | `Core/Src/baja_node.c`, `Core/Inc/baja_node.h` | CAN setup, schedule, role jumper, B's clock sync, LED, diagnostics |
 | `host/frames_selfcheck.py` | proves both on a PC — run it after any DBC, rate or lap change |
 | `host/frames_host.c`, `host/node_sim.c`, `host/stub/main.h` | what the self-check compiles |
+| [`test_node/`](test_node/README.md) | a different firmware: the counter-carrying test nodes used for [`docs/VALIDATION.md`](../../docs/VALIDATION.md) |
 
 ```bash
 python3 car/firmware/host/frames_selfcheck.py      # needs gcc, cantools, python-can

@@ -31,6 +31,7 @@ you do every session, and what you no longer do at all. It points into the manua
 | Setting up the server | Part 9, or [INIT §A](docs/INIT.md#a-server-pc--first-time) |
 | Wiring the car module | Parts 3–5 |
 | Standing at a track with something broken | Part 18, or [INIT §F](docs/INIT.md#f-when-initialization-does-not-take) |
+| Deciding whether to trust it, or repeating the tests | [`docs/VALIDATION.md`](docs/VALIDATION.md) |
 
 ### The five commands you will actually type
 
@@ -89,6 +90,7 @@ Two consequences worth knowing before you change anything:
 ```
 docs/MANUAL.md        the manual
 docs/INIT.md          setup checklist for both machines — pointers into the manual
+docs/VALIDATION.md    bench validation report: 23 tests, method, results, what is not covered
 CLAUDE.md             project context for a new session
 
 car/                  runs in the vehicle — agent, DBC, systemd units, forging tools
@@ -168,6 +170,11 @@ one of them on 4G only, Wi-Fi off — with ~155–165 MB of its 512 MB to spare 
 including video. [Part 20](docs/MANUAL.md) has the numbers and, as importantly, what that does *not*
 cover: **nothing has been validated on the real car**. The bench Pi now has a DS3231 RTC on software
 I²C (since 2026-12-02), so the first minute of a boot is no longer stamped with the off-time (Part 7.7.3).
+
+**Validation (1–5 December 2026):** 23 bench tests of the complete module and pit station, all
+passed — CAN loss and jitter, power and boot, power cuts, link loss over 4G, two 4.5-hour sessions
+with zero data lost, latency, video, and ISO 16750-2 supply tests (9–16 V, slow ramps, reverse
+polarity, CAN shorts). Method, numbers and limits: [`docs/VALIDATION.md`](docs/VALIDATION.md).
 
 **Still open:** `car/baja.dbc` (v0.3) is the car's real sensor set, but the `rates:` table in
 `agent.yaml` is a starting point — every number in it is a bandwidth decision to revisit on a real

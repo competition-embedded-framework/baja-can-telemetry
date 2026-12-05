@@ -251,7 +251,7 @@ class SessionArchive:
         self.segment_max = int(cfg.get("segment_max_bytes", 32 * 1024 * 1024))
         self.max_bytes = int(cfg.get("max_bytes", 4 * 1024**3))
         self.min_free = int(float(cfg.get("min_free_mb", 500)) * 1e6)
-        self.fsync_s = float(cfg.get("fsync_s", 5))
+        self.fsync_s = float(cfg.get("fsync_s", 1))
         self.compress = bool(cfg.get("compress", True))
         self.level = int(cfg.get("compress_level", 5))
         self.car_id = car_id

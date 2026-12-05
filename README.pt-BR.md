@@ -36,6 +36,7 @@ que se faz a cada sessão e o que não se faz mais. Cada passo aponta para a par
 | Configurando o servidor | Parte 9, ou [INIT §A](docs/INIT.md#a-server-pc--first-time) |
 | Ligando o módulo no carro | Partes 3 a 5 |
 | Na pista, com algo quebrado | Parte 18, ou [INIT §F](docs/INIT.md#f-when-initialization-does-not-take) |
+| Decidindo se dá para confiar, ou repetindo os ensaios | [`docs/VALIDATION.md`](docs/VALIDATION.md) e a seção [Validação](#validação) abaixo |
 
 ### Os comandos que você vai digitar de fato
 
@@ -93,6 +94,7 @@ Duas consequências que vale saber antes de mudar qualquer coisa:
 ```
 docs/MANUAL.md        o manual (em inglês)
 docs/INIT.md          lista de configuração das duas máquinas, apontando para o manual
+docs/VALIDATION.md    relatório de validação em bancada (em inglês): 23 ensaios, método, resultados e limites
 CLAUDE.md             contexto do projeto para uma nova sessão de IA
 
 car/                  roda no veículo: agente, DBC, unidades systemd, ferramentas de simulação
@@ -177,6 +179,27 @@ primeiro minuto de cada boot não sai mais com o horário errado (Parte 7.7.3).
 **Em aberto:** a `car/baja.dbc` (v0.3) é o conjunto real de sensores do carro, mas a tabela `rates:`
 do `agent.yaml` é só um ponto de partida: cada número ali é uma decisão de banda a rever numa pista
 de verdade. A lista completa está na Parte 19 do manual.
+
+## Validação
+
+Entre 1 e 5 de dezembro de 2026 o módulo completo (Pi Zero 2 W, HAT CAN, modem 4G, câmera) e o
+servidor do box passaram por **23 ensaios de bancada, todos aprovados**. Duas placas STM32 fizeram o
+papel das ECUs do carro, com um contador em cada quadro para medir perda. O relatório completo, com
+montagem, instrumentos, método e o que **não** foi coberto, está em
+[`docs/VALIDATION.md`](docs/VALIDATION.md) (em inglês). Os destaques:
+
+| Ensaio | Resultado |
+|---|---|
+| Barramento CAN, só escuta | 150 010 quadros em 600 s: 0 erros, 0 enviados, 0 perdidos |
+| Duas sessões de 4 h 30 min (Wi-Fi e 4G ao ar livre) | 0 quadros perdidos em 2,4 milhões; cartão = servidor ponto a ponto, mesmo com 24 quedas reais do 4G |
+| Corte de energia sem desligar | até 0,3 s perdido, sessões íntegras |
+| Latência pelo 4G | P95 de 0,66 s do carro ao servidor; até 1,4 s até a tela do Grafana |
+| Vídeo pelo 4G | 19,6 quadros/s recebidos; atraso de ~2 s (WebRTC e HLS) |
+| Consumo em 12 V | 0,403 A (4,83 W) com o vídeo sendo enviado |
+| ISO 16750-2 | classe A em 9, 12 e 16 V; tensão reversa de −14 V (3 µA); curto do CAN ao terra; rampa lenta com religação automática |
+
+**O que não foi validado:** nada rodou no carro real. Vibração, câmara climática, estanqueidade e os
+transientes da ISO 16750-2 ficaram de fora.
 
 ## Repositório relacionado
 
